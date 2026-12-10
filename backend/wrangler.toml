@@ -1,0 +1,9 @@
+name = "daily-tasks-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "daily-tasks-db"
+database_id = "3ba334c4-b3f9-4bd6-97cc-7dd625b2862f"
+migrations_dir = "migrations"

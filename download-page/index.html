@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>تحميل تطبيق المهام اليومية | Daily Tasks</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <span class="badge" id="versionBadge">v1.0.0</span>
+        <button type="button" class="lang-btn" id="langToggle">English</button>
+      </header>
+
+      <section class="card hero">
+        <div class="app-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="64" height="64" rx="16" fill="#0F766E" />
+            <path
+              d="M20 33.5L28 41.5L45 23.5"
+              stroke="#FFFFFF"
+              stroke-width="5.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+
+        <h1 id="titleText">تطبيق المهام اليومية</h1>
+        <p class="subtitle" id="subtitleText">
+          نسخة بسيطة وسريعة لمتابعة مهام اليوم، الترحيل التلقائي، والتذكيرات بدون تعقيد.
+        </p>
+        <p class="meta" id="updatedMeta"></p>
+      </section>
+
+      <section class="grid">
+        <article class="card platform-card">
+          <div class="platform-head">
+            <h2>Android</h2>
+            <span class="tag" id="androidTag">تثبيت مباشر</span>
+          </div>
+          <p id="androidDesc">
+            حمّل ملف التثبيت مباشرة وافتحه على هاتف أندرويد.
+          </p>
+          <a
+            id="androidBtn"
+            class="btn primary"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            تحميل ملف APK
+          </a>
+          <p class="hint" id="androidHint">
+            قد يطلب الهاتف السماح بالتثبيت من المتصفح عند الفتح لأول مرة.
+          </p>
+        </article>
+
+        <article class="card platform-card">
+          <div class="platform-head">
+            <h2>iPhone / iPad</h2>
+            <span class="tag" id="iosTag">TestFlight / ويب</span>
+          </div>
+          <p id="iosDesc">
+            لأجهزة أبل: يمكنك التثبيت عبر دعوة TestFlight أو استخدام نسخة الويب مباشرة من سفاري.
+          </p>
+          <div class="btn-stack">
+            <a
+              id="testflightBtn"
+              class="btn secondary"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              فتح دعوة TestFlight
+            </a>
+            <a
+              id="webAppBtn"
+              class="btn outline"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              فتح نسخة الويب (Safari)
+            </a>
+          </div>
+          <div class="safari-box" id="safariSteps">
+            <strong id="safariTitle">لتثبيت نسخة الويب على الآيفون:</strong>
+            <ol>
+              <li id="step1">افتح رابط نسخة الويب في متصفح Safari.</li>
+              <li id="step2">اضغط على زر المشاركة (Share) أسفل الشاشة.</li>
+              <li id="step3">اختر «إضافة إلى الشاشة الرئيسية» (Add to Home Screen).</li>
+            </ol>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <script src="./config.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
