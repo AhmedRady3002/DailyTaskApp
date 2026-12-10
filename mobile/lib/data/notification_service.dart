@@ -70,12 +70,13 @@ class NotificationService {
     if (kIsWeb || !_initialized) return;
     final id = _notificationIdFor(task.id);
 
-    if (task.reminderAt == null || task.isDone || task.isDeleted) {
+    final reminderAt = task.reminderAt;
+    if (reminderAt == null || task.isDone || task.isDeleted) {
       await _plugin.cancel(id);
       return;
     }
 
-    final scheduled = DateTime.tryParse(task.reminderAt);
+    final scheduled = DateTime.tryParse(reminderAt);
     if (scheduled == null || scheduled.isBefore(DateTime.now())) {
       return;
     }

@@ -26,8 +26,9 @@ class TaskTile extends StatelessWidget {
   final VoidCallback onDelete;
 
   String? _formatReminderTime() {
-    if (task.reminderAt == null) return null;
-    final dt = DateTime.tryParse(task.reminderAt)?.toLocal();
+    final reminderAt = task.reminderAt;
+    if (reminderAt == null) return null;
+    final dt = DateTime.tryParse(reminderAt)?.toLocal();
     if (dt == null) return null;
     final hh = dt.hour.toString().padLeft(2, '0');
     final mm = dt.minute.toString().padLeft(2, '0');

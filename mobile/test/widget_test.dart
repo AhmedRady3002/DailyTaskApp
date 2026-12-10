@@ -36,8 +36,12 @@ class _FakeTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<TaskItem?> getTaskById(String id) async =>
-      items.where((t) => t.id == id && !t.isDeleted).firstOrNull;
+  Future<TaskItem?> getTaskById(String id) async {
+    for (final t in items) {
+      if (t.id == id && !t.isDeleted) return t;
+    }
+    return null;
+  }
 
   @override
   Future<List<TaskItem>> loadTodayTasks(String todayDate) async =>
