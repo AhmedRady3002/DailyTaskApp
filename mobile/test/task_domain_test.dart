@@ -131,6 +131,12 @@ class _InMemoryTaskRepository implements TaskRepository {
       syncedAt: DateTime.now().toUtc().toIso8601String(),
     );
   }
+
+  @override
+  Future<int> getPendingSyncCount() async => 0;
+
+  @override
+  Future<String> getLastSyncAt() async => '';
 }
 
 void main() {
