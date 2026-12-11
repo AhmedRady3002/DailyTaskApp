@@ -91,9 +91,6 @@ class NotificationService {
         try {
           await androidPlugin.requestNotificationsPermission();
         } catch (_) {}
-        try {
-          await androidPlugin.requestExactAlarmsPermission();
-        } catch (_) {}
       }
     } catch (_) {}
   }
@@ -215,14 +212,10 @@ class NotificationService {
     }
 
     try {
-      await scheduleWithMode(AndroidScheduleMode.alarmClock);
+      await scheduleWithMode(AndroidScheduleMode.exactAllowWhileIdle);
     } on PlatformException {
       try {
-        await scheduleWithMode(AndroidScheduleMode.exactAllowWhileIdle);
-      } on PlatformException {
-        try {
-          await scheduleWithMode(AndroidScheduleMode.inexactAllowWhileIdle);
-        } catch (_) {}
+        await scheduleWithMode(AndroidScheduleMode.inexactAllowWhileIdle);
       } catch (_) {}
     } catch (_) {}
   }

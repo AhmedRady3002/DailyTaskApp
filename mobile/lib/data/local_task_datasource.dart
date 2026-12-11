@@ -12,6 +12,7 @@ class SqliteTaskDatasource implements LocalTaskStore {
 
   final Database? _dbOverride;
   Database? _db;
+  Future<Database>? _openingDb;
 
   static const _activeColumns = <String>[
     'id',
@@ -30,64 +31,71 @@ class SqliteTaskDatasource implements LocalTaskStore {
     'deleted_at',
   ];
 
-  Future<Database> get database async {
-    if (_dbOverride != null) return _dbOverride;
-    if (_db != null) return _db!;
+  Future<Database> get database {
+    if (_dbOverride != null) return Future.value(_dbOverride);
+    if (_db != null) return Future.value(_db);
+    return _openingDb ??= _openDatabase();
+  }
 
-    final dbPath = p.join(await getDatabasesPath(), 'daily_tasks.db');
-    _db = await openDatabase(
-      dbPath,
-      version: 1,
-      onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE tasks (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
-            is_starred INTEGER NOT NULL DEFAULT 0 CHECK (is_starred IN (0, 1)),
-            due_date TEXT NOT NULL,
-            origin_date TEXT NOT NULL,
-            repeat_rule TEXT NOT NULL DEFAULT 'none' CHECK (repeat_rule IN ('none', 'daily', 'weekdays')),
-            reminder_at TEXT,
-            reminder_fired INTEGER NOT NULL DEFAULT 0 CHECK (reminder_fired IN (0, 1)),
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            done_at TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            deleted_at TEXT,
-            is_dirty INTEGER NOT NULL DEFAULT 1 CHECK (is_dirty IN (0, 1))
-          )
-        ''');
+  Future<Database> _openDatabase() async {
+    try {
+      final dbPath = p.join(await getDatabasesPath(), 'daily_tasks.db');
+      _db = await openDatabase(
+        dbPath,
+        version: 1,
+        onCreate: (db, version) async {
+          await db.execute('''
+            CREATE TABLE tasks (
+              id TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
+              is_starred INTEGER NOT NULL DEFAULT 0 CHECK (is_starred IN (0, 1)),
+              due_date TEXT NOT NULL,
+              origin_date TEXT NOT NULL,
+              repeat_rule TEXT NOT NULL DEFAULT 'none' CHECK (repeat_rule IN ('none', 'daily', 'weekdays')),
+              reminder_at TEXT,
+              reminder_fired INTEGER NOT NULL DEFAULT 0 CHECK (reminder_fired IN (0, 1)),
+              sort_order INTEGER NOT NULL DEFAULT 0,
+              done_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              deleted_at TEXT,
+              is_dirty INTEGER NOT NULL DEFAULT 1 CHECK (is_dirty IN (0, 1))
+            )
+          ''');
 
-        await db.execute('''
-          CREATE INDEX idx_tasks_active_due_sort
-            ON tasks (deleted_at, due_date, is_done, is_starred DESC, sort_order ASC, created_at ASC)
-        ''');
+          await db.execute('''
+            CREATE INDEX idx_tasks_active_due_sort
+              ON tasks (deleted_at, due_date, is_done, is_starred DESC, sort_order ASC, created_at ASC)
+          ''');
 
-        await db.execute('''
-          CREATE INDEX idx_tasks_rollover
-            ON tasks (deleted_at, is_done, due_date)
-        ''');
+          await db.execute('''
+            CREATE INDEX idx_tasks_rollover
+              ON tasks (deleted_at, is_done, due_date)
+          ''');
 
-        await db.execute('''
-          CREATE INDEX idx_tasks_sync_updated
-            ON tasks (updated_at ASC, id ASC)
-        ''');
+          await db.execute('''
+            CREATE INDEX idx_tasks_sync_updated
+              ON tasks (updated_at ASC, id ASC)
+          ''');
 
-        await db.execute('''
-          CREATE INDEX idx_tasks_dirty
-            ON tasks (is_dirty, updated_at ASC)
-        ''');
+          await db.execute('''
+            CREATE INDEX idx_tasks_dirty
+              ON tasks (is_dirty, updated_at ASC)
+          ''');
 
-        await db.execute('''
-          CREATE TABLE sync_state (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-          )
-        ''');
-      },
-    );
-    return _db!;
+          await db.execute('''
+            CREATE TABLE sync_state (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL
+            )
+          ''');
+        },
+      );
+      return _db!;
+    } finally {
+      _openingDb = null;
+    }
   }
 
   TaskItem _mapRow(Map<String, Object?> row) {

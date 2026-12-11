@@ -29,6 +29,14 @@ class HeadsUpReminderData {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+  };
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    debugPrint('Unhandled async error: $error');
+    return true;
+  };
+
   final bannerNotifier = ValueNotifier<HeadsUpReminderData?>(null);
   Timer? bannerTimer;
 

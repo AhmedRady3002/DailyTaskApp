@@ -47,12 +47,14 @@ jobs:
         shell: bash
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
+          cp android/app/proguard-rules.pro /tmp/proguard-rules.pro
           cp web/index.html /tmp/web_index.html
           cp web/manifest.json /tmp/web_manifest.json
           cp test/widget_test.dart /tmp/widget_test.dart
           flutter create --platforms=android,web --project-name daily_tasks_app .
           mkdir -p android/app/src/main web test
           cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/proguard-rules.pro android/app/proguard-rules.pro
           cp /tmp/web_index.html web/index.html
           cp /tmp/web_manifest.json web/manifest.json
           cp /tmp/widget_test.dart test/widget_test.dart
@@ -71,6 +73,12 @@ jobs:
                       "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
                       1,
                   )
+              if "proguard-rules.pro" not in text and 'getByName("release") {' in text:
+                  text = text.replace(
+                      'getByName("release") {',
+                      'getByName("release") {\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                      1,
+                  )
               if "desugar_jdk_libs" not in text:
                   if "dependencies {" in text:
                       text = text.replace(
@@ -87,6 +95,12 @@ jobs:
                   text = text.replace(
                       "compileOptions {",
                       "compileOptions {\n        coreLibraryDesugaringEnabled true",
+                      1,
+                  )
+              if "proguard-rules.pro" not in text and "release {" in text:
+                  text = text.replace(
+                      "release {",
+                      "release {\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
                       1,
                   )
               if "desugar_jdk_libs" not in text:
