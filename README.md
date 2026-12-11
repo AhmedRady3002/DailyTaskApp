@@ -6,12 +6,12 @@
 
 ## ١. هيكل المشروع
 
-يجب أن يكون المجلد `DailyTasksApp/` هو جذر مستودع `Git` عند الرفع إلى `GitHub` حتى يعمل مسار `.github/workflows/build-release.yml` مباشرة بالمسارات النسبية (`backend/` و`mobile/`).
+يجب أن يكون المجلد `DailyTasksApp/` هو جذر مستودع `Git` عند الرفع إلى `GitHub` حتى يعمل مسار `.github/workflows/build-release.yml` مباشرة بالمسارات النسبية (`backend/` و`mobile/` و`download-page/`).
 
 - `backend/` — خادم `Cloudflare Workers` وقاعدة بيانات `Cloudflare D1`
-- `mobile/` — تطبيق `Flutter` يعمل بنظام `Offline-first` (`SQLite` على الموبايل و`SharedPreferences` على الويب)
-- `download-page/` — صفحة تحميل ثابتة للنشر على `Cloudflare Pages`
-- `.github/workflows/build-release.yml` — مسار بناء ملف `APK` ونسخة الويب تلقائياً عبر `GitHub Actions`
+- `mobile/` — تطبيق `Flutter` يعمل بنظام `Offline-first` (`SQLite` على الموبايل و`SharedPreferences` على الويب) مع مزامنة تلقائية في الخلفية
+- `download-page/` — صفحة تحميل ثابتة ونسخة الويب للنشر على `Cloudflare Pages`
+- `.github/workflows/build-release.yml` — مسار اختبار وبناء ونشر الخادم وملف `APK` ونسخة الويب تلقائياً إلى `Cloudflare` عبر `GitHub Actions`
 
 ---
 
@@ -25,59 +25,56 @@ npx wrangler login
 npx wrangler d1 create daily-tasks-db
 ```
 
-انسخ قيمة `database_id` الناتجة وضعها داخل `backend/wrangler.toml` بدلاً من `REPLACE_WITH_YOUR_D1_DATABASE_ID`.
+انسخ قيمة `database_id` الناتجة وضعها داخل `backend/wrangler.toml` بدلاً من معرف القاعدة الحالي عند إنشاء قاعدة جديدة.
 
 ثم نفّذ التهجير والاختبار والنشر:
 
 ```bash
 npm run db:migrate:remote
 npm test
-npx wrangler secret put API_TOKEN
 npm run deploy
 ```
 
-ملاحظة: إضافة `API_TOKEN` اختيارية؛ إذا تم ضبطها فسيفرض الخادم التحقق عبر الترويسة `Authorization: Bearer <token>` على جميع مسارات `/api/*` بمقارنة ثابتة الزمن.
+ملاحظة: يدعم الخادم (`backend/src/routes/taskRouter.js`) التحقق عبر الترويسة `Authorization: Bearer <token>` فقط إذا تم ضبط السر `API_TOKEN` على `Cloudflare Workers`؛ غير أن عميل الموبايل والويب الحالي (`mobile/lib/data/remote_task_datasource.dart`) يعمل بالمزامنة التلقائية الصامتة دون إرسال رمز وصول، لذلك يُترك `API_TOKEN` غير مضبوط في الإنتاج ما لم تُعِد تفعيل دعم الترويسة في العميل.
 
 ---
 
-## ٣. بناء تطبيق الموبايل (`APK` ونسخة الويب)
+## ٣. البناء والنشر التلقائي (`APK` ونسخة الويب)
 
-### أ. عبر `GitHub Actions` (الأسهل بدون تثبيت `Android SDK` محلياً)
+### أ. عبر `GitHub Actions` (CI/CD إلى `Cloudflare`)
 
-أنشئ مستودع `Git` داخل `DailyTasksApp/` وادفعه إلى `GitHub`. عند الدفع إلى فرع `main` أو تشغيل المسار يدوياً من تبويب `Actions`، سيتم:
-- تشغيل اختبارات الخادم (`node --test`)
-- توليد ملفات منصة `android` و`web` مع تفعيل `coreLibraryDesugaring` اللازم للإشعارات
-- تشغيل اختبارات `Flutter` (`flutter test`)
-- بناء ملف `app-release.apk` ونسخة الويب وإرفاقهما للتحميل ضمن `Artifacts`
+عند الدفع إلى فرع `main` أو تشغيل المسار يدوياً من تبويب `Actions`:
+
+1. **اختبارات الخادم (`backend-tests`)**: تشغّل `npm test` (`node --test`).
+2. **بناء التطبيق (`mobile-build`)**:
+   - تولّد ملفات منصة `android` و`web` مع الحفاظ على `AndroidManifest.xml` (بما فيه تعطيل `Impeller` وصلاحيات الإشعارات)، و`android/app/proguard-rules.pro` (لحماية `flutter_local_notifications` و`Gson`)، و`web/index.html`، و`web/manifest.json`، وتفعيل `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.4`).
+   - تشغّل اختبارات `Flutter` (`flutter test`).
+   - تبني ملف `app-release.apk` ونسخة الويب بالأمر `flutter build web --release --base-href /web/ --pwa-strategy=none` وترفعهما ضمن `Artifacts`.
+3. **النشر التلقائي (`deploy-cloudflare`)**: عند الدفع إلى `main` وتوفر السريّن `CLOUDFLARE_API_TOKEN` و`CLOUDFLARE_ACCOUNT_ID` في إعدادات `GitHub Actions Secrets`، تنشر الخادم (`wrangler deploy`) وتنسخ مخرجات الـ `APK` والويب إلى `download-page/` وترفعها إلى `Cloudflare Pages` (`daily-tasks-download`).
 
 ### ب. محلياً (عند توفر `Flutter SDK`)
 
-من داخل المجلد `mobile/`:
+من داخل المجلد `mobile/` (مع الحفاظ على `AndroidManifest.xml` و`proguard-rules.pro` و`web/index.html` و`web/manifest.json` عند تشغيل `flutter create`):
 
 ```bash
-flutter create --platforms=android,web --project-name daily_tasks_app .
 flutter pub get
 flutter test
 flutter build apk --release
-flutter build web --release
+flutter build web --release --base-href /web/ --pwa-strategy=none
 ```
 
-(عند البناء محلياً لأندرويد، فعّل `coreLibraryDesugaringEnabled true` وأضف `com.android.tools:desugar_jdk_libs:2.1.4` في `android/app/build.gradle` تماماً كما في ملف `build-release.yml`).
+عند البناء محلياً لأندرويد، فعّل `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.4`) وأضف `proguardFiles` إلى إعداد `release` تماماً كما في `.github/workflows/build-release.yml`.
 
 ---
 
-## ٤. نشر صفحة التحميل للمدير (`Cloudflare Pages + R2`)
+## ٤. صفحة التحميل (`Cloudflare Pages` وخيار `R2`)
 
-١. ارفع ملف `app-release.apk` إلى حاوية `Cloudflare R2` عامّة وانسخ رابط التنزيل المباشر.
-٢. إذا فعّلت نسخة الويب للآيفون، ارفع مخرجات `mobile/build/web` على `Cloudflare Pages`.
-٣. عدّل الروابط العامة داخل `download-page/config.js`:
-   - `androidApkUrl`
-   - `iosTestFlightUrl`
-   - `webAppUrl`
-٤. انشر المجلد `download-page/` على `Cloudflare Pages`:
+١. في الوضع التلقائي الحالي، تُنشر صفحة التحميل مع ملف `app-release.apk` (`./app-release.apk`) ونسخة الويب (`./web/`) مباشرة على `Cloudflare Pages` باستخدام المسارات النسبية في `download-page/config.js`.
+٢. إذا تجاوز حجم `app-release.apk` مستقبلاً حد `25 MiB` للملف الواحد في `Cloudflare Pages`، فعّل `Cloudflare R2` وارفع الملف إلى حاوية عامّة ثم ضع رابطه المباشر في `androidApkUrl` داخل `download-page/config.js`.
+٣. للنشر اليدوي من جذر المشروع عند الحاجة:
 
 ```bash
 npx wrangler pages deploy download-page --project-name daily-tasks-download
 ```
 
-أرسل رابط `Cloudflare Pages` للمدير ليتمكن من التحميل على أندرويد أو آيفون من رابط واحد.
+أرسل رابط `Cloudflare Pages` للمستخدمين للتحميل على أندرويد أو فتح نسخة الويب على آيفون من رابط واحد.

@@ -675,4 +675,13 @@ test('pullSync advances compound syncCursor without skipping rows sharing identi
     page2.json.tasks.map((t) => t.id),
     ['p-3']
   );
+  assert.equal(page2.json.syncCursor.includes('|'), false);
+
+  for (const badSince of ['not-a-date|p-1', '2026-04-10T12:00:00.000Z|']) {
+    const badRes = await api(
+      `/api/tasks/sync?since=${encodeURIComponent(badSince)}`
+    );
+    assert.equal(badRes.status, 400);
+    assert.equal(badRes.json.code, 'VALIDATION_ERROR');
+  }
 });
