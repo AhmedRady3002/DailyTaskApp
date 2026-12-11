@@ -56,8 +56,36 @@ class AppStrings {
   String get serverUrlHint =>
       isArabic ? 'رابط الخادم (Cloudflare Worker)' : 'Worker API URL';
   String get apiTokenHint => isArabic ? 'رمز الوصول (اختياري)' : 'API Token (optional)';
-  String get syncNow => isArabic ? 'مزامنة الآن' : 'Sync now';
-  String get syncDone => isArabic ? 'تمت المزامنة' : 'Synced';
+  String get syncNow => isArabic ? 'حفظ ومزامنة' : 'Save & sync';
+  String get syncDone => isArabic ? 'متزامن تلقائياً' : 'Synced automatically';
+  String get syncInProgress => isArabic ? 'جاري المزامنة...' : 'Syncing...';
+  String get syncOfflineQueued => isArabic
+      ? 'غير متصل — محفوظ محلياً وسيتم الترحيل تلقائياً عند عودة الإنترنت'
+      : 'Offline — saved locally and will sync automatically when online';
+  String get syncPendingLabel => isArabic
+      ? 'بانتظار المزامنة'
+      : 'Pending sync';
+  String get syncUrlRequired => isArabic
+      ? 'أدخل رابط الخادم أولاً'
+      : 'Enter Worker API URL first';
+  String get syncAuthError => isArabic
+      ? 'رمز الوصول غير صحيح أو مطلوب من الخادم'
+      : 'Invalid or missing API token';
+  String get syncErrorGeneric => isArabic
+      ? 'تعذّرت المزامنة مع الخادم'
+      : 'Could not sync with server';
+  String get testNotification => isArabic
+      ? 'اختبار الإشعار والصوت'
+      : 'Test notification & sound';
+  String get testNotificationTitle => isArabic
+      ? 'اختبار تنبيه المهام اليومية'
+      : 'Daily Tasks Reminder Test';
+  String get testNotificationBody => isArabic
+      ? 'الإشعارات والصوت يعملان بنجاح'
+      : 'Notifications and sound are working';
+  String get testNotificationSent => isArabic
+      ? 'تم إرسال إشعار تجريبي'
+      : 'Test notification sent';
 
   String get notifDone => isArabic ? 'تم' : 'Done';
   String get notifSnooze => isArabic ? 'تأجيل ١٠ د' : 'Snooze 10m';

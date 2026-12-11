@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../data/app_settings_store.dart';
 import 'task_controller.dart';
 
 Future<void> showSettingsSheet(
@@ -31,7 +34,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   void initState() {
     super.initState();
     final s = widget.controller.settings;
-    _urlController = TextEditingController(text: s.syncBaseUrl);
+    _urlController = TextEditingController(
+      text: s.syncBaseUrl.isEmpty
+          ? AppSettings.defaultSyncBaseUrl
+          : s.syncBaseUrl,
+    );
     _tokenController = TextEditingController(text: s.syncApiToken);
   }
 
@@ -40,11 +47,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final nextUrl = _urlController.text.trim();
     final nextToken = _tokenController.text.trim();
     final current = widget.controller.settings;
-    if (nextUrl != current.syncBaseUrl || nextToken != current.syncApiToken) {
-      widget.controller.updateSettings(
-        current.copyWith(
-          syncBaseUrl: nextUrl,
-          syncApiToken: nextToken,
+    final tokenChanged = nextToken != current.syncApiToken;
+    final urlChanged =
+        current.syncBaseUrl.isNotEmpty && nextUrl != current.syncBaseUrl;
+    if (tokenChanged || urlChanged) {
+      unawaited(
+        widget.controller.updateSettings(
+          current.copyWith(
+            syncBaseUrl: nextUrl,
+            syncApiToken: nextToken,
+          ),
         ),
       );
     }
@@ -53,13 +65,52 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     super.dispose();
   }
 
-  Future<void> _saveSyncFields() async {
-    await widget.controller.updateSettings(
-      widget.controller.settings.copyWith(
-        syncBaseUrl: _urlController.text.trim(),
-        syncApiToken: _tokenController.text.trim(),
-      ),
-    );
+  Future<void> _saveAndSync() async {
+    final nextUrl = _urlController.text.trim();
+    final nextToken = _tokenController.text.trim();
+    final current = widget.controller.settings;
+
+    final changed =
+        nextUrl != current.syncBaseUrl || nextToken != current.syncApiToken;
+    if (changed) {
+      await widget.controller.updateSettings(
+        current.copyWith(
+          syncBaseUrl: nextUrl,
+          syncApiToken: nextToken,
+        ),
+      );
+    } else {
+      await widget.controller.syncNow();
+    }
+  }
+
+  String _formatSyncStatus(TaskController controller) {
+    final s = controller.strings;
+    final baseStatus = switch (controller.syncState) {
+      SyncState.syncing => s.syncInProgress,
+      SyncState.synced => s.syncDone,
+      SyncState.offline => s.syncOfflineQueued,
+      SyncState.error => controller.statusMessage ?? s.syncErrorGeneric,
+      SyncState.idle => controller.statusMessage ?? '',
+    };
+
+    final parts = <String>[];
+    if (baseStatus.isNotEmpty) {
+      parts.add(baseStatus);
+    }
+    if (controller.pendingSyncCount > 0) {
+      parts.add('${s.syncPendingLabel}: ${controller.pendingSyncCount}');
+    }
+    final syncedAt = controller.lastSyncedAt;
+    if (syncedAt != null && syncedAt.isNotEmpty) {
+      final dt = DateTime.tryParse(syncedAt)?.toLocal();
+      if (dt != null) {
+        final hh = dt.hour.toString().padLeft(2, '0');
+        final mm = dt.minute.toString().padLeft(2, '0');
+        parts.add('$hh:$mm');
+      }
+    }
+    return parts.join(' • ');
   }
 
   @override
@@ -70,6 +121,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         final settings = widget.controller.settings;
         final strings = widget.controller.strings;
         final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+        final statusText = _formatSyncStatus(widget.controller);
 
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
@@ -139,6 +191,24 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     );
                   },
                 ),
+                if (settings.remindersEnabled) ...[
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await widget.controller.sendTestNotification();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(content: Text(strings.testNotificationSent)),
+                          );
+                      },
+                      icon: const Icon(Icons.notifications_active_outlined),
+                      label: Text(strings.testNotification),
+                    ),
+                  ),
+                ],
                 const Divider(height: 24),
                 Text(
                   strings.cloudSyncTitle,
@@ -154,8 +224,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onChanged: (_) => _saveSyncFields(),
-                  onEditingComplete: _saveSyncFields,
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -167,17 +235,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onChanged: (_) => _saveSyncFields(),
-                  onEditingComplete: _saveSyncFields,
                 ),
                 const SizedBox(height: 12),
                 FilledButton.tonalIcon(
-                  onPressed: widget.controller.isSyncing
-                      ? null
-                      : () async {
-                          await _saveSyncFields();
-                          await widget.controller.syncNow();
-                        },
+                  onPressed: widget.controller.isSyncing ? null : _saveAndSync,
                   icon: widget.controller.isSyncing
                       ? const SizedBox(
                           width: 16,
@@ -187,11 +248,15 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       : const Icon(Icons.sync_rounded),
                   label: Text(strings.syncNow),
                 ),
-                if (widget.controller.statusMessage != null) ...[
+                if (statusText.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                    widget.controller.statusMessage!,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    statusText,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: widget.controller.syncState == SyncState.error
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
                   ),
                 ],
               ],

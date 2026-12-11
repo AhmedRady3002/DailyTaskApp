@@ -1,26 +1,53 @@
 import 'package:daily_tasks_app/data/app_settings_store.dart';
 import 'package:daily_tasks_app/data/notification_service.dart';
+import 'package:daily_tasks_app/data/remote_task_datasource.dart';
 import 'package:daily_tasks_app/domain/task.dart';
 import 'package:daily_tasks_app/domain/task_repository.dart';
 import 'package:daily_tasks_app/domain/task_use_cases.dart';
 import 'package:daily_tasks_app/main.dart';
 import 'package:daily_tasks_app/presentation/task_controller.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _NoopNotificationService extends NotificationService {
+  int scheduledCount = 0;
+  int cancelledCount = 0;
+
   @override
-  Future<void> initialize(NotificationActionHandler onAction) async {}
+  Future<void> initialize(
+    NotificationActionHandler onAction, {
+    WebReminderCallback? onWebReminder,
+  }) async {}
 
   @override
   Future<void> scheduleTaskReminder(
     TaskItem task, {
     required String doneLabel,
     required String snoozeLabel,
+  }) async {
+    scheduledCount++;
+  }
+
+  @override
+  Future<void> syncAllReminders(
+    List<TaskItem> tasks, {
+    required String doneLabel,
+    required String snoozeLabel,
   }) async {}
 
   @override
-  Future<void> cancelTaskReminder(String taskId) async {}
+  Future<void> showTestNotification({
+    required String title,
+    required String body,
+    required String doneLabel,
+    required String snoozeLabel,
+  }) async {}
+
+  @override
+  Future<void> cancelTaskReminder(String taskId) async {
+    cancelledCount++;
+  }
 
   @override
   Future<void> cancelAll() async {}
@@ -28,6 +55,9 @@ class _NoopNotificationService extends NotificationService {
 
 class _FakeTaskRepository implements TaskRepository {
   final List<TaskItem> items = [];
+  bool failSyncOffline = false;
+  bool failSyncAuth = false;
+  int syncCalls = 0;
 
   @override
   Future<TaskItem> createTask(TaskItem task) async {
@@ -53,7 +83,11 @@ class _FakeTaskRepository implements TaskRepository {
       .toList();
 
   @override
-  Future<TaskItem> updateTask(TaskItem task) async => task;
+  Future<TaskItem> updateTask(TaskItem task) async {
+    final idx = items.indexWhere((t) => t.id == task.id);
+    if (idx != -1) items[idx] = task;
+    return task;
+  }
 
   @override
   Future<ToggleTaskResult> toggleTask(
@@ -61,11 +95,20 @@ class _FakeTaskRepository implements TaskRepository {
     required String todayDate,
     TaskItem? nextOccurrence,
     required String nowIso,
-  }) async =>
-      ToggleTaskResult(task: existing.copyWith(isDone: !existing.isDone));
+  }) async {
+    final next = existing.copyWith(isDone: !existing.isDone, updatedAt: nowIso);
+    final idx = items.indexWhere((t) => t.id == existing.id);
+    if (idx != -1) items[idx] = next;
+    return ToggleTaskResult(task: next);
+  }
 
   @override
-  Future<void> softDeleteTask(String id, String nowIso) async {}
+  Future<void> softDeleteTask(String id, String nowIso) async {
+    final idx = items.indexWhere((t) => t.id == id);
+    if (idx != -1) {
+      items[idx] = items[idx].copyWith(deletedAt: nowIso, updatedAt: nowIso);
+    }
+  }
 
   @override
   Future<TaskItem?> restoreTask(String id, String nowIso) async => null;
@@ -81,12 +124,30 @@ class _FakeTaskRepository implements TaskRepository {
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
     String? apiToken,
-  }) async =>
-      const SyncSummary(pushedCount: 0, pulledCount: 0, syncedAt: '');
+  }) async {
+    syncCalls++;
+    if (failSyncAuth) {
+      throw const RemoteSyncException(statusCode: 401, message: 'Unauthorized');
+    }
+    if (failSyncOffline) {
+      throw Exception('Network unreachable');
+    }
+    return const SyncSummary(
+      pushedCount: 1,
+      pulledCount: 0,
+      syncedAt: '2026-04-10T09:05:00.000Z',
+    );
+  }
+
+  @override
+  Future<int> getPendingSyncCount() async => failSyncOffline ? 1 : 0;
+
+  @override
+  Future<String> getLastSyncAt() async => '';
 }
 
 void main() {
-  testWidgets('DailyTasksApp renders Arabic home screen and task list',
+  testWidgets('DailyTasksApp renders Arabic home screen and toggles task immediately',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final repo = _FakeTaskRepository();
@@ -109,5 +170,42 @@ void main() {
 
     expect(find.text('المهام اليومية'), findsOneWidget);
     expect(find.text('مراجعة الخطة'), findsOneWidget);
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+
+    expect(controller.tasks.first.isDone, isTrue);
+    controller.dispose();
+  });
+
+  test('TaskController queues offline edits and auto-syncs when online', () async {
+    SharedPreferences.setMockInitialValues({
+      'app_sync_base_url': 'https://daily-tasks-api.a-rady3002.workers.dev',
+      'app_sync_api_token': 'secret-token',
+    });
+    final repo = _FakeTaskRepository()..failSyncOffline = true;
+    final useCases = TaskUseCases(
+      repository: repo,
+      generateId: () => 't-2',
+      nowProvider: () => DateTime.utc(2026, 4, 10, 9, 0),
+    );
+    final controller = TaskController(
+      useCases: useCases,
+      settingsStore: AppSettingsStore(),
+      notificationService: _NoopNotificationService(),
+    );
+
+    await controller.initialize();
+    await Future<void>.delayed(Duration.zero);
+    await controller.syncNow();
+    expect(controller.syncState, SyncState.offline);
+    expect(controller.pendingSyncCount, 1);
+
+    repo.failSyncOffline = false;
+    await controller.syncNow();
+    expect(controller.syncState, SyncState.synced);
+    expect(controller.pendingSyncCount, 0);
+
+    controller.dispose();
   });
 }

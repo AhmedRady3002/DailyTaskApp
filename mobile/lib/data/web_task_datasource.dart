@@ -173,9 +173,10 @@ class WebTaskDatasource implements LocalTaskStore {
         spawned = nextOccurrence;
       }
       await _writeAll(records);
+      return (updated: updated, spawned: spawned);
     }
 
-    return (updated: updated, spawned: spawned);
+    return (updated: current, spawned: null);
   }
 
   @override
@@ -252,6 +253,12 @@ class WebTaskDatasource implements LocalTaskStore {
         .toList()
       ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
     return dirty.take(500).toList();
+  }
+
+  @override
+  Future<int> getDirtyCount() async {
+    final records = await _readAll();
+    return records.values.where((r) => r.isDirty).length;
   }
 
   @override

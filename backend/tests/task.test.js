@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-import { createApp } from '../src/index.js';
+import { createApp } from '../src/app.js';
 import { createTaskRepository } from '../src/repositories/taskRepository.js';
 import {
   REPEAT_RULES,
@@ -642,4 +642,26 @@ test('EXPLAIN QUERY PLAN verifies every core query uses an index (no full table 
       `${q.name} triggered a full table SCAN: ${details}`
     );
   }
+});
+
+test('pullSync advances syncCursor to last returned row when results hit limit', async () => {
+  const { api } = setupTestEnv('2026-04-10T12:00:00.000Z');
+
+  await api('/api/tasks', { method: 'POST', body: { id: 'p-1', title: 'First', dueDate: '2026-04-10' } });
+  await api('/api/tasks', { method: 'POST', body: { id: 'p-2', title: 'Second', dueDate: '2026-04-10' } });
+  await api('/api/tasks', { method: 'POST', body: { id: 'p-3', title: 'Third', dueDate: '2026-04-10' } });
+
+  const page1 = await api('/api/tasks/sync?limit=2');
+  assert.equal(page1.status, 200);
+  assert.equal(page1.json.tasks.length, 2);
+  assert.equal(page1.json.syncCursor, page1.json.tasks[1].serverUpdatedAt);
+
+  const page2 = await api(
+    `/api/tasks/sync?since=${encodeURIComponent(page1.json.syncCursor)}&limit=2`
+  );
+  assert.equal(page2.status, 200);
+  assert.deepEqual(
+    page2.json.tasks.map((t) => t.id),
+    ['p-3']
+  );
 });

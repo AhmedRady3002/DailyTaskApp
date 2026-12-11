@@ -41,6 +41,8 @@ abstract class LocalTaskStore {
 
   Future<List<TaskItem>> getDirtyTasks();
 
+  Future<int> getDirtyCount();
+
   Future<String> getLastSyncAt();
 
   Future<void> applySyncResult({

@@ -52,4 +52,8 @@ abstract class TaskRepository {
     required String baseUrl,
     String? apiToken,
   });
+
+  Future<int> getPendingSyncCount() async => 0;
+
+  Future<String> getLastSyncAt() async => '';
 }

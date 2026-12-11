@@ -26,6 +26,13 @@ export function createTaskService({
     return formatDateUtc(clock());
   }
 
+  function resolveSyncCursor(rows, limit, now) {
+    if (rows.length >= limit && rows.length > 0) {
+      return rows[rows.length - 1].server_updated_at || now;
+    }
+    return now;
+  }
+
   return {
     async getTasks({ scope = TASK_SCOPES.TODAY, date } = {}) {
       const todayDate = date || currentDateStr();
@@ -238,7 +245,7 @@ export function createTaskService({
       const rows = await repository.listChangesSince(since, limit);
       return {
         serverTime: now,
-        syncCursor: now,
+        syncCursor: resolveSyncCursor(rows, limit, now),
         tasks: rows.map(mapRowToTask),
       };
     },
@@ -271,7 +278,7 @@ export function createTaskService({
 
       return {
         serverTime: now,
-        syncCursor: now,
+        syncCursor: resolveSyncCursor(rows, limit, now),
         appliedCount,
         tasks: rows.map(mapRowToTask),
       };

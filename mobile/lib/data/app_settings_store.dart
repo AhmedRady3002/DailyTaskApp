@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings {
+  static const String defaultSyncBaseUrl =
+      'https://daily-tasks-api.a-rady3002.workers.dev';
+
   const AppSettings({
     this.localeCode = 'ar',
     this.themeMode = ThemeMode.system,

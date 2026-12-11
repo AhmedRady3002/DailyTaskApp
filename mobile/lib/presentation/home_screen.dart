@@ -84,18 +84,7 @@ class HomeScreen extends StatelessWidget {
                   label: Text(s.clearCompleted),
                 ),
               if (controller.settings.hasSyncConfigured)
-                IconButton(
-                  tooltip: s.syncNow,
-                  onPressed:
-                      controller.isSyncing ? null : () => controller.syncNow(),
-                  icon: controller.isSyncing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.cloud_sync_outlined),
-                ),
+                _SyncStatusButton(controller: controller),
               IconButton(
                 tooltip: s.settingsTitle,
                 icon: const Icon(Icons.settings_outlined),
@@ -162,7 +151,7 @@ class HomeScreen extends StatelessWidget {
                                           controller.toggleStar(task),
                                       onEdit: () => _openEdit(ctx, task),
                                       onDelete: () =>
-                                          _deleteWithUndo(ctx, task),
+                                          _deleteWithUndo(context, task),
                                     ),
                                   );
                                 },
@@ -181,7 +170,7 @@ class HomeScreen extends StatelessWidget {
                                     onToggleStar: () =>
                                         controller.toggleStar(task),
                                     onEdit: () => _openEdit(ctx, task),
-                                    onDelete: () => _deleteWithUndo(ctx, task),
+                                    onDelete: () => _deleteWithUndo(context, task),
                                   );
                                 },
                               ),
@@ -195,6 +184,67 @@ class HomeScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _SyncStatusButton extends StatelessWidget {
+  const _SyncStatusButton({required this.controller});
+
+  final TaskController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = controller.strings;
+    final scheme = Theme.of(context).colorScheme;
+
+    if (controller.isSyncing) {
+      return IconButton(
+        tooltip: s.syncInProgress,
+        onPressed: null,
+        icon: const SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+
+    final (icon, color, tooltip) = switch (controller.syncState) {
+      SyncState.synced when controller.pendingSyncCount == 0 => (
+          Icons.cloud_done_outlined,
+          scheme.primary,
+          s.syncDone,
+        ),
+      SyncState.offline || SyncState.synced => (
+          Icons.cloud_off_outlined,
+          Colors.amber.shade700,
+          controller.pendingSyncCount > 0
+              ? '${s.syncPendingLabel} (${controller.pendingSyncCount})'
+              : s.syncOfflineQueued,
+        ),
+      SyncState.error => (
+          Icons.sync_problem_outlined,
+          scheme.error,
+          controller.statusMessage ?? s.syncErrorGeneric,
+        ),
+      SyncState.syncing || SyncState.idle => (
+          Icons.cloud_sync_outlined,
+          null,
+          s.syncNow,
+        ),
+    };
+
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: () {
+        if (controller.syncState == SyncState.error) {
+          showSettingsSheet(context, controller: controller);
+        } else {
+          controller.syncNow();
+        }
+      },
+      icon: Icon(icon, color: color),
     );
   }
 }

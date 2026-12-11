@@ -7,3 +7,6 @@ mobile/build/
 mobile/.flutter-plugins
 mobile/.flutter-plugins-dependencies
 mobile/.packages
+download-page/app-release.apk
+download-page/web/
+.README

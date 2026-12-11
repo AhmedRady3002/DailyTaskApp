@@ -17,6 +17,7 @@ import 'presentation/task_controller.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
+  final messengerKey = GlobalKey<ScaffoldMessengerState>();
   const uuid = Uuid();
   final LocalTaskStore localDatasource =
       kIsWeb ? WebTaskDatasource() : SqliteTaskDatasource();
@@ -33,15 +34,79 @@ void main() {
     useCases: useCases,
     settingsStore: AppSettingsStore(),
     notificationService: NotificationService(),
+    onWebReminder: (title, body) {
+      messengerKey.currentState
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 6),
+            content: Text('$title • $body'),
+          ),
+        );
+    },
   )..initialize();
 
-  runApp(DailyTasksApp(controller: controller));
+  runApp(
+    _AppLifecycleHost(
+      controller: controller,
+      messengerKey: messengerKey,
+    ),
+  );
+}
+
+class _AppLifecycleHost extends StatefulWidget {
+  const _AppLifecycleHost({
+    required this.controller,
+    required this.messengerKey,
+  });
+
+  final TaskController controller;
+  final GlobalKey<ScaffoldMessengerState> messengerKey;
+
+  @override
+  State<_AppLifecycleHost> createState() => _AppLifecycleHostState();
+}
+
+class _AppLifecycleHostState extends State<_AppLifecycleHost>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.controller.onAppResumed();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DailyTasksApp(
+      controller: widget.controller,
+      scaffoldMessengerKey: widget.messengerKey,
+    );
+  }
 }
 
 class DailyTasksApp extends StatelessWidget {
-  const DailyTasksApp({super.key, required this.controller});
+  const DailyTasksApp({
+    super.key,
+    required this.controller,
+    this.scaffoldMessengerKey,
+  });
 
   final TaskController controller;
+  final GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey;
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +117,7 @@ class DailyTasksApp extends StatelessWidget {
 
         return MaterialApp(
           debugShowCheckedModeBanner: false,
+          scaffoldMessengerKey: scaffoldMessengerKey,
           title: controller.strings.appTitle,
           locale: Locale(settings.localeCode),
           supportedLocales: const [

@@ -166,4 +166,12 @@ class TaskUseCases {
   }) {
     return repository.syncWithServer(baseUrl: baseUrl, apiToken: apiToken);
   }
+
+  Future<int> getPendingSyncCount() {
+    return repository.getPendingSyncCount();
+  }
+
+  Future<String> getLastSyncAt() {
+    return repository.getLastSyncAt();
+  }
 }

@@ -117,13 +117,18 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   String? _buildReminderIso() {
     if (_reminderTime == null) return null;
     final base = TaskDateMath.parseDateUtc(_dueDate);
-    final localDt = DateTime(
+    var localDt = DateTime(
       base.year,
       base.month,
       base.day,
       _reminderTime!.hour,
       _reminderTime!.minute,
     );
+    final now = DateTime.now();
+    final diffSeconds = now.difference(localDt).inSeconds;
+    if (diffSeconds >= 0 && diffSeconds < 60) {
+      localDt = now.add(const Duration(seconds: 5));
+    }
     return localDt.toUtc().toIso8601String();
   }
 

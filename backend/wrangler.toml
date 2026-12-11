@@ -1,6 +1,14 @@
 name = "daily-tasks-api"
 main = "src/index.js"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-10"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
 
 [[d1_databases]]
 binding = "DB"

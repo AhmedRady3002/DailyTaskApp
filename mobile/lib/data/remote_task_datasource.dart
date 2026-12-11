@@ -3,6 +3,21 @@ import 'package:http/http.dart' as http;
 
 import '../domain/task.dart';
 
+class RemoteSyncException implements Exception {
+  const RemoteSyncException({
+    required this.message,
+    this.statusCode,
+  });
+
+  final String message;
+  final int? statusCode;
+
+  bool get isAuthError => statusCode == 401 || statusCode == 403;
+
+  @override
+  String toString() => message;
+}
+
 class RemoteSyncResponse {
   const RemoteSyncResponse({
     required this.syncCursor,
@@ -49,7 +64,10 @@ class RemoteTaskDatasource {
         .timeout(const Duration(seconds: 15));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Sync failed (${response.statusCode}): ${response.body}');
+      throw RemoteSyncException(
+        statusCode: response.statusCode,
+        message: 'Sync failed (${response.statusCode}): ${response.body}',
+      );
     }
 
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;

@@ -112,4 +112,14 @@ class SyncTaskRepository implements TaskRepository {
       syncedAt: remoteResult.syncCursor,
     );
   }
+
+  @override
+  Future<int> getPendingSyncCount() {
+    return _local.getDirtyCount();
+  }
+
+  @override
+  Future<String> getLastSyncAt() {
+    return _local.getLastSyncAt();
+  }
 }

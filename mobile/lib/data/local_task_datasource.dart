@@ -257,16 +257,29 @@ class SqliteTaskDatasource implements LocalTaskStore {
       );
 
       TaskItem? spawned;
-      if (changed == 1 && nextOccurrence != null) {
-        await txn.insert(
-          'tasks',
-          _toValues(nextOccurrence, isDirty: true),
-          conflictAlgorithm: ConflictAlgorithm.abort,
-        );
-        spawned = nextOccurrence;
+      if (changed == 1) {
+        if (nextOccurrence != null) {
+          await txn.insert(
+            'tasks',
+            _toValues(nextOccurrence, isDirty: true),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+          spawned = nextOccurrence;
+        }
+        return (updated: updated, spawned: spawned);
       }
 
-      return (updated: updated, spawned: spawned);
+      final rows = await txn.query(
+        'tasks',
+        columns: _activeColumns,
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [existing.id],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        return (updated: _mapRow(rows.first), spawned: null);
+      }
+      return (updated: existing, spawned: null);
     });
   }
 
@@ -371,6 +384,16 @@ class SqliteTaskDatasource implements LocalTaskStore {
       limit: 500,
     );
     return rows.map(_mapRow).toList();
+  }
+
+  @override
+  Future<int> getDirtyCount() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM tasks WHERE is_dirty = 1',
+    );
+    if (rows.isEmpty) return 0;
+    return (rows.first['cnt'] as int?) ?? 0;
   }
 
   @override
