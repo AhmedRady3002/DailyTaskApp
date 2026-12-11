@@ -17,7 +17,7 @@ class _NoopNotificationService extends NotificationService {
   @override
   Future<void> initialize(
     NotificationActionHandler onAction, {
-    WebReminderCallback? onWebReminder,
+    ReminderBannerCallback? onWebReminder,
   }) async {}
 
   @override
@@ -147,7 +147,8 @@ class _FakeTaskRepository implements TaskRepository {
 }
 
 void main() {
-  testWidgets('DailyTasksApp renders Arabic home screen and toggles task immediately',
+  testWidgets(
+      'DailyTasksApp toggles and deletes task immediately without switching tabs',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final repo = _FakeTaskRepository();
@@ -170,19 +171,25 @@ void main() {
 
     expect(find.text('المهام اليومية'), findsOneWidget);
     expect(find.text('مراجعة الخطة'), findsOneWidget);
+    expect(controller.settings.hasSyncConfigured, isTrue);
 
     await tester.tap(find.byType(Checkbox).first);
     await tester.pumpAndSettle();
-
     expect(controller.tasks.first.isDone, isTrue);
+
+    await tester.tap(find.byIcon(Icons.delete_outline_rounded).first);
+    await tester.pumpAndSettle();
+    expect(controller.tasks, isEmpty);
+    expect(find.text('مراجعة الخطة'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 
-  test('TaskController queues offline edits and auto-syncs when online', () async {
-    SharedPreferences.setMockInitialValues({
-      'app_sync_base_url': 'https://daily-tasks-api.a-rady3002.workers.dev',
-      'app_sync_api_token': 'secret-token',
-    });
+  test('TaskController uses automatic default sync and retries offline', () async {
+    SharedPreferences.setMockInitialValues({});
     final repo = _FakeTaskRepository()..failSyncOffline = true;
     final useCases = TaskUseCases(
       repository: repo,
@@ -197,7 +204,6 @@ void main() {
 
     await controller.initialize();
     await Future<void>.delayed(Duration.zero);
-    await controller.syncNow();
     expect(controller.syncState, SyncState.offline);
     expect(controller.pendingSyncCount, 1);
 

@@ -98,6 +98,14 @@ class TaskTile extends StatelessWidget {
                 ),
                 onPressed: onToggleStar,
               ),
+              IconButton(
+                tooltip: strings.delete,
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                onPressed: onDelete,
+              ),
               if (dragIndex != null)
                 ReorderableDragStartListener(
                   index: dragIndex!,

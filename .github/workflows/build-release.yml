@@ -47,11 +47,13 @@ jobs:
         shell: bash
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
+          cp web/index.html /tmp/web_index.html
           cp web/manifest.json /tmp/web_manifest.json
           cp test/widget_test.dart /tmp/widget_test.dart
           flutter create --platforms=android,web --project-name daily_tasks_app .
           mkdir -p android/app/src/main web test
           cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/web_index.html web/index.html
           cp /tmp/web_manifest.json web/manifest.json
           cp /tmp/widget_test.dart test/widget_test.dart
 
@@ -113,7 +115,7 @@ jobs:
 
       - name: Build Flutter Web (optional iOS Safari fallback)
         if: github.event_name != 'workflow_dispatch' || inputs.build_web
-        run: flutter build web --release --base-href /web/
+        run: flutter build web --release --base-href /web/ --pwa-strategy=none
 
       - name: Upload Flutter Web artifact
         if: github.event_name != 'workflow_dispatch' || inputs.build_web

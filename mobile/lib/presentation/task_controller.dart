@@ -23,7 +23,7 @@ class TaskController extends ChangeNotifier {
     required TaskUseCases useCases,
     required AppSettingsStore settingsStore,
     required NotificationService notificationService,
-    WebReminderCallback? onWebReminder,
+    ReminderBannerCallback? onWebReminder,
   })  : _useCases = useCases,
         _settingsStore = settingsStore,
         _notifications = notificationService,
@@ -32,7 +32,7 @@ class TaskController extends ChangeNotifier {
   final TaskUseCases _useCases;
   final AppSettingsStore _settingsStore;
   final NotificationService _notifications;
-  final WebReminderCallback? _onWebReminder;
+  final ReminderBannerCallback? _onWebReminder;
 
   AppSettings _settings = const AppSettings();
   TaskScope _scope = TaskScope.today;
@@ -40,6 +40,7 @@ class TaskController extends ChangeNotifier {
   bool _isLoading = true;
   bool _isSyncing = false;
   bool _syncQueuedWhileBusy = false;
+  int _mutationEpoch = 0;
   SyncState _syncState = SyncState.idle;
   int _pendingSyncCount = 0;
   String? _lastSyncedAt;
@@ -69,6 +70,18 @@ class TaskController extends ChangeNotifier {
     if (!_disposed) {
       notifyListeners();
     }
+  }
+
+  int _compareTasksForScope(TaskItem a, TaskItem b) {
+    if (_scope == TaskScope.upcoming) {
+      final dateCmp = a.dueDate.compareTo(b.dueDate);
+      if (dateCmp != 0) return dateCmp;
+    }
+    if (a.isDone != b.isDone) return a.isDone ? 1 : -1;
+    if (a.isStarred != b.isStarred) return a.isStarred ? -1 : 1;
+    final orderCmp = a.sortOrder.compareTo(b.sortOrder);
+    if (orderCmp != 0) return orderCmp;
+    return a.createdAt.compareTo(b.createdAt);
   }
 
   Future<void> initialize() async {
@@ -151,6 +164,7 @@ class TaskController extends ChangeNotifier {
           .add(const Duration(minutes: 10))
           .toUtc()
           .toIso8601String();
+      _mutationEpoch++;
       final updated = await _useCases.updateTask(
         task,
         reminderAt: snoozedAt,
@@ -192,6 +206,7 @@ class TaskController extends ChangeNotifier {
     RepeatRule repeatRule = RepeatRule.none,
     String? reminderAt,
   }) async {
+    _mutationEpoch++;
     final created = await _useCases.createTask(
       title: title,
       dueDate: dueDate,
@@ -213,6 +228,7 @@ class TaskController extends ChangeNotifier {
     String? reminderAt,
     bool clearReminder = false,
   }) async {
+    _mutationEpoch++;
     final updated = await _useCases.updateTask(
       existing,
       title: title,
@@ -232,12 +248,14 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> toggleDone(TaskItem task) async {
+    _mutationEpoch++;
     final optimisticList = _tasks.map((t) {
       if (t.id == task.id) {
         return t.copyWith(isDone: !t.isDone);
       }
       return t;
-    }).toList();
+    }).toList()
+      ..sort(_compareTasksForScope);
     _tasks = optimisticList;
     _safeNotify();
 
@@ -251,6 +269,7 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> deleteTask(TaskItem task) async {
+    _mutationEpoch++;
     _tasks = _tasks.where((t) => t.id != task.id).toList();
     _safeNotify();
 
@@ -261,6 +280,7 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> restoreTask(String id) async {
+    _mutationEpoch++;
     final restored = await _useCases.restoreTask(id);
     if (restored != null) {
       await _syncReminderForTask(restored);
@@ -296,6 +316,7 @@ class TaskController extends ChangeNotifier {
     targetIndex = targetIndex.clamp(groupStart, groupEnd);
     if (targetIndex == oldIndex) return;
 
+    _mutationEpoch++;
     final list = List<TaskItem>.from(_tasks);
     final item = list.removeAt(oldIndex);
     list.insert(targetIndex, item);
@@ -309,6 +330,7 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> clearCompleted() async {
+    _mutationEpoch++;
     final completedIds = _tasks.where((t) => t.isDone).map((t) => t.id).toList();
     _tasks = _tasks.where((t) => !t.isDone).toList();
     _safeNotify();
@@ -339,6 +361,7 @@ class TaskController extends ChangeNotifier {
           await _notifications.cancelAll();
         } catch (_) {}
       } else {
+        await _notifications.prepareUserGestureForReminders();
         await _syncAllReminders(_tasks);
       }
     }
@@ -359,7 +382,7 @@ class TaskController extends ChangeNotifier {
   void _scheduleAutoSync() {
     if (_disposed || !_settings.hasSyncConfigured) return;
     _autoSyncDebounce?.cancel();
-    _autoSyncDebounce = Timer(const Duration(milliseconds: 700), () {
+    _autoSyncDebounce = Timer(const Duration(milliseconds: 600), () {
       if (!_disposed && _settings.hasSyncConfigured) {
         syncNow(silent: true);
       }
@@ -399,6 +422,7 @@ class TaskController extends ChangeNotifier {
       return;
     }
 
+    final startEpoch = _mutationEpoch;
     _isSyncing = true;
     _syncState = SyncState.syncing;
     if (!silent) {
@@ -417,7 +441,11 @@ class TaskController extends ChangeNotifier {
       _syncState = SyncState.synced;
       _lastSyncedAt = summary.syncedAt;
       _statusMessage = strings.syncDone;
-      await refresh(showLoader: false);
+      if (_mutationEpoch == startEpoch) {
+        await refresh(showLoader: false);
+      } else {
+        _syncQueuedWhileBusy = true;
+      }
     } on RemoteSyncException catch (err) {
       if (err.isAuthError) {
         _syncState = SyncState.error;

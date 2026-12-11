@@ -1,8 +1,7 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../data/app_settings_store.dart';
+import '../data/platform_bridge.dart';
 import 'task_controller.dart';
 
 Future<void> showSettingsSheet(
@@ -17,72 +16,10 @@ Future<void> showSettingsSheet(
   );
 }
 
-class _SettingsSheet extends StatefulWidget {
+class _SettingsSheet extends StatelessWidget {
   const _SettingsSheet({required this.controller});
 
   final TaskController controller;
-
-  @override
-  State<_SettingsSheet> createState() => _SettingsSheetState();
-}
-
-class _SettingsSheetState extends State<_SettingsSheet> {
-  late TextEditingController _urlController;
-  late TextEditingController _tokenController;
-
-  @override
-  void initState() {
-    super.initState();
-    final s = widget.controller.settings;
-    _urlController = TextEditingController(
-      text: s.syncBaseUrl.isEmpty
-          ? AppSettings.defaultSyncBaseUrl
-          : s.syncBaseUrl,
-    );
-    _tokenController = TextEditingController(text: s.syncApiToken);
-  }
-
-  @override
-  void dispose() {
-    final nextUrl = _urlController.text.trim();
-    final nextToken = _tokenController.text.trim();
-    final current = widget.controller.settings;
-    final tokenChanged = nextToken != current.syncApiToken;
-    final urlChanged =
-        current.syncBaseUrl.isNotEmpty && nextUrl != current.syncBaseUrl;
-    if (tokenChanged || urlChanged) {
-      unawaited(
-        widget.controller.updateSettings(
-          current.copyWith(
-            syncBaseUrl: nextUrl,
-            syncApiToken: nextToken,
-          ),
-        ),
-      );
-    }
-    _urlController.dispose();
-    _tokenController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _saveAndSync() async {
-    final nextUrl = _urlController.text.trim();
-    final nextToken = _tokenController.text.trim();
-    final current = widget.controller.settings;
-
-    final changed =
-        nextUrl != current.syncBaseUrl || nextToken != current.syncApiToken;
-    if (changed) {
-      await widget.controller.updateSettings(
-        current.copyWith(
-          syncBaseUrl: nextUrl,
-          syncApiToken: nextToken,
-        ),
-      );
-    } else {
-      await widget.controller.syncNow();
-    }
-  }
 
   String _formatSyncStatus(TaskController controller) {
     final s = controller.strings;
@@ -91,13 +28,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       SyncState.synced => s.syncDone,
       SyncState.offline => s.syncOfflineQueued,
       SyncState.error => controller.statusMessage ?? s.syncErrorGeneric,
-      SyncState.idle => controller.statusMessage ?? '',
+      SyncState.idle => s.syncAutoActive,
     };
 
-    final parts = <String>[];
-    if (baseStatus.isNotEmpty) {
-      parts.add(baseStatus);
-    }
+    final parts = <String>[baseStatus];
     if (controller.pendingSyncCount > 0) {
       parts.add('${s.syncPendingLabel}: ${controller.pendingSyncCount}');
     }
@@ -116,12 +50,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.controller,
+      animation: controller,
       builder: (context, _) {
-        final settings = widget.controller.settings;
-        final strings = widget.controller.strings;
+        final settings = controller.settings;
+        final strings = controller.strings;
         final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-        final statusText = _formatSyncStatus(widget.controller);
+        final webPerm = kIsWeb ? getWebNotificationPermission() : 'granted';
 
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
@@ -147,7 +81,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   ],
                   selected: {settings.localeCode},
                   onSelectionChanged: (sel) {
-                    widget.controller.updateSettings(
+                    controller.updateSettings(
                       settings.copyWith(localeCode: sel.first),
                     );
                   },
@@ -175,7 +109,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   ],
                   selected: {settings.themeMode},
                   onSelectionChanged: (sel) {
-                    widget.controller.updateSettings(
+                    controller.updateSettings(
                       settings.copyWith(themeMode: sel.first),
                     );
                   },
@@ -186,7 +120,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   title: Text(strings.remindersLabel),
                   value: settings.remindersEnabled,
                   onChanged: (enabled) {
-                    widget.controller.updateSettings(
+                    controller.updateSettings(
                       settings.copyWith(remindersEnabled: enabled),
                     );
                   },
@@ -195,70 +129,52 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: OutlinedButton.icon(
-                      onPressed: () async {
-                        await widget.controller.sendTestNotification();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            SnackBar(content: Text(strings.testNotificationSent)),
-                          );
-                      },
+                      onPressed: () => controller.sendTestNotification(),
                       icon: const Icon(Icons.notifications_active_outlined),
                       label: Text(strings.testNotification),
                     ),
                   ),
+                  if (kIsWeb && webPerm == 'denied') ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      strings.webNotifBlockedHint,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                    ),
+                  ],
                 ],
                 const Divider(height: 24),
-                Text(
-                  strings.cloudSyncTitle,
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _urlController,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    hintText: strings.serverUrlHint,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                Row(
+                  children: [
+                    Icon(
+                      controller.syncState == SyncState.offline
+                          ? Icons.cloud_off_outlined
+                          : Icons.cloud_done_outlined,
+                      size: 18,
+                      color: controller.syncState == SyncState.offline
+                          ? Colors.amber.shade700
+                          : Theme.of(context).colorScheme.primary,
                     ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _tokenController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    hintText: strings.apiTokenHint,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            strings.cloudSyncTitle,
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _formatSyncStatus(controller),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: widget.controller.isSyncing ? null : _saveAndSync,
-                  icon: widget.controller.isSyncing
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.sync_rounded),
-                  label: Text(strings.syncNow),
-                ),
-                if (statusText.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    statusText,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: widget.controller.syncState == SyncState.error
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                        ),
-                  ),
-                ],
               ],
             ),
           ),

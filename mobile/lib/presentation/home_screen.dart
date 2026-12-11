@@ -237,13 +237,7 @@ class _SyncStatusButton extends StatelessWidget {
 
     return IconButton(
       tooltip: tooltip,
-      onPressed: () {
-        if (controller.syncState == SyncState.error) {
-          showSettingsSheet(context, controller: controller);
-        } else {
-          controller.syncNow();
-        }
-      },
+      onPressed: () => controller.syncNow(),
       icon: Icon(icon, color: color),
     );
   }

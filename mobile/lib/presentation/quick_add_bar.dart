@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/platform_bridge.dart';
 import '../domain/task.dart';
 import 'l10n.dart';
 
@@ -102,6 +103,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   }
 
   Future<void> _pickReminderTime() async {
+    unlockWebAudio();
+    requestWebNotificationPermission();
     final picked = await showTimePicker(
       context: context,
       initialTime: _reminderTime ?? const TimeOfDay(hour: 9, minute: 0),
@@ -135,6 +138,11 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   void _submit() {
     final title = _titleController.text.trim();
     if (title.isEmpty) return;
+
+    if (_reminderTime != null) {
+      unlockWebAudio();
+      requestWebNotificationPermission();
+    }
 
     Navigator.of(context).pop(
       TaskFormResult(

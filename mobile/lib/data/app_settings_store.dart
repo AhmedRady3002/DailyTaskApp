@@ -9,7 +9,7 @@ class AppSettings {
     this.localeCode = 'ar',
     this.themeMode = ThemeMode.system,
     this.remindersEnabled = true,
-    this.syncBaseUrl = '',
+    this.syncBaseUrl = defaultSyncBaseUrl,
     this.syncApiToken = '',
   });
 
@@ -48,6 +48,10 @@ class AppSettingsStore {
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final themeRaw = prefs.getString(_kThemeMode) ?? 'system';
+    final savedUrl = prefs.getString(_kSyncUrl);
+    final resolvedUrl = (savedUrl == null || savedUrl.trim().isEmpty)
+        ? AppSettings.defaultSyncBaseUrl
+        : savedUrl.trim();
     return AppSettings(
       localeCode: prefs.getString(_kLocale) ?? 'ar',
       themeMode: switch (themeRaw) {
@@ -56,7 +60,7 @@ class AppSettingsStore {
         _ => ThemeMode.system,
       },
       remindersEnabled: prefs.getBool(_kReminders) ?? true,
-      syncBaseUrl: prefs.getString(_kSyncUrl) ?? '',
+      syncBaseUrl: resolvedUrl,
       syncApiToken: prefs.getString(_kSyncToken) ?? '',
     );
   }

@@ -14,30 +14,31 @@ typedef NotificationActionHandler = Future<void> Function(
   String? actionId,
 );
 
-typedef WebReminderCallback = void Function(String title, String body);
+typedef ReminderBannerCallback = void Function(String title, String body);
 
-/// Local reminders service supporting Android/iOS scheduled notifications
-/// with sound + quick Done/Snooze actions, plus Web Notification + audio chime.
+/// Local reminders service supporting WhatsApp-style heads-up Android/iOS
+/// notifications with sound + quick actions, and Web Notification + audio chime.
 class NotificationService {
   NotificationService();
 
   static const String actionDone = 'action_done';
   static const String actionSnooze10 = 'action_snooze_10';
-  static const String _channelId = 'daily_tasks_reminders_v2';
+  static const String _channelId = 'daily_tasks_reminders_v3';
   static const String _channelName = 'تذكيرات المهام';
-  static const String _channelDescription = 'تنبيهات وتذكيرات مواعيد المهام اليومية';
+  static const String _channelDescription =
+      'تنبيهات وتذكيرات مواعيد المهام اليومية مع الصوت';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   final Map<String, Timer> _webTimers = {};
   bool _initialized = false;
-  WebReminderCallback? _onWebReminder;
+  ReminderBannerCallback? _onReminderBanner;
 
   Future<void> initialize(
     NotificationActionHandler onAction, {
-    WebReminderCallback? onWebReminder,
+    ReminderBannerCallback? onWebReminder,
   }) async {
-    _onWebReminder = onWebReminder;
+    _onReminderBanner = onWebReminder;
     if (_initialized) return;
 
     if (kIsWeb) {
@@ -83,6 +84,7 @@ class NotificationService {
           importance: Importance.max,
           playSound: true,
           enableVibration: true,
+          showBadge: true,
           audioAttributesUsage: AudioAttributesUsage.notification,
         );
         await androidPlugin.createNotificationChannel(channel);
@@ -93,14 +95,29 @@ class NotificationService {
           await androidPlugin.requestExactAlarmsPermission();
         } catch (_) {}
       }
-    } catch (_) {
-      // Keep app operational even if notification plugin fails on an unsupported device.
+    } catch (_) {}
+  }
+
+  /// Must be called inside user click handlers on Web so browsers grant
+  /// Notification permission and unlock Web Audio without autoplay blocking.
+  Future<void> prepareUserGestureForReminders() async {
+    if (kIsWeb) {
+      unlockWebAudio();
+      await requestWebNotificationPermission();
+      return;
     }
+    try {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.requestNotificationsPermission();
+    } catch (_) {}
   }
 
   int _notificationIdFor(String taskId) => taskId.hashCode & 0x7fffffff;
 
   NotificationDetails _buildNotificationDetails({
+    required String title,
+    required String body,
     required String doneLabel,
     required String snoozeLabel,
   }) {
@@ -113,9 +130,15 @@ class NotificationService {
         priority: Priority.max,
         playSound: true,
         enableVibration: true,
+        ticker: title,
+        channelShowBadge: true,
         audioAttributesUsage: AudioAttributesUsage.notification,
         category: AndroidNotificationCategory.reminder,
         visibility: NotificationVisibility.public,
+        styleInformation: BigTextStyleInformation(
+          body,
+          contentTitle: title,
+        ),
         actions: <AndroidNotificationAction>[
           AndroidNotificationAction(
             actionDone,
@@ -164,43 +187,42 @@ class NotificationService {
     }
 
     if (kIsWeb) {
-      await requestWebNotificationPermission();
       _scheduleWebTimer(task, effectiveLocal.difference(now));
       return;
     }
 
     final id = _notificationIdFor(task.id);
     final details = _buildNotificationDetails(
+      title: task.title,
+      body: 'موعد المهمة: ${task.dueDate}',
       doneLabel: doneLabel,
       snoozeLabel: snoozeLabel,
     );
     final tzScheduled = tz.TZDateTime.from(effectiveLocal.toUtc(), tz.UTC);
 
-    try {
-      await _plugin.zonedSchedule(
+    Future<void> scheduleWithMode(AndroidScheduleMode mode) {
+      return _plugin.zonedSchedule(
         id,
         task.title,
-        task.dueDate,
+        'موعد المهمة: ${task.dueDate}',
         tzScheduled,
         details,
         payload: task.id,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: mode,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
+    }
+
+    try {
+      await scheduleWithMode(AndroidScheduleMode.alarmClock);
     } on PlatformException {
       try {
-        await _plugin.zonedSchedule(
-          id,
-          task.title,
-          task.dueDate,
-          tzScheduled,
-          details,
-          payload: task.id,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
+        await scheduleWithMode(AndroidScheduleMode.exactAllowWhileIdle);
+      } on PlatformException {
+        try {
+          await scheduleWithMode(AndroidScheduleMode.inexactAllowWhileIdle);
+        } catch (_) {}
       } catch (_) {}
     } catch (_) {}
   }
@@ -217,8 +239,8 @@ class NotificationService {
 
     _webTimers[task.id] = Timer(delay, () {
       _webTimers.remove(task.id);
-      showWebNotification(task.title, task.dueDate);
-      _onWebReminder?.call(task.title, task.dueDate);
+      showWebNotification(task.title, 'موعد المهمة: ${task.dueDate}');
+      _onReminderBanner?.call(task.title, task.dueDate);
     });
   }
 
@@ -243,30 +265,30 @@ class NotificationService {
     required String doneLabel,
     required String snoozeLabel,
   }) async {
+    await prepareUserGestureForReminders();
+
     if (kIsWeb) {
-      await requestWebNotificationPermission();
       showWebNotification(title, body);
-      _onWebReminder?.call(title, body);
+      _onReminderBanner?.call(title, body);
       return;
     }
 
     if (!_initialized) return;
 
     try {
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      await androidPlugin?.requestNotificationsPermission();
-
       await _plugin.show(
         999999,
         title,
         body,
         _buildNotificationDetails(
+          title: title,
+          body: body,
           doneLabel: doneLabel,
           snoozeLabel: snoozeLabel,
         ),
       );
     } catch (_) {}
+    _onReminderBanner?.call(title, body);
   }
 
   Future<void> cancelTaskReminder(String taskId) async {

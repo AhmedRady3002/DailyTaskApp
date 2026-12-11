@@ -6,4 +6,8 @@ VoidCallbackFn registerOnlineListener(void Function() onOnline) {
 
 Future<void> requestWebNotificationPermission() async {}
 
+String getWebNotificationPermission() => 'granted';
+
+void unlockWebAudio() {}
+
 void showWebNotification(String title, String body) {}

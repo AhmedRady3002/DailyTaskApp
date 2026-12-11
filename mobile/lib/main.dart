@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -14,10 +16,30 @@ import 'domain/task_use_cases.dart';
 import 'presentation/home_screen.dart';
 import 'presentation/task_controller.dart';
 
+class HeadsUpReminderData {
+  const HeadsUpReminderData({
+    required this.title,
+    required this.body,
+  });
+
+  final String title;
+  final String body;
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final messengerKey = GlobalKey<ScaffoldMessengerState>();
+  final bannerNotifier = ValueNotifier<HeadsUpReminderData?>(null);
+  Timer? bannerTimer;
+
+  void showHeadsUpBanner(String title, String body) {
+    bannerTimer?.cancel();
+    bannerNotifier.value = HeadsUpReminderData(title: title, body: body);
+    bannerTimer = Timer(const Duration(seconds: 6), () {
+      bannerNotifier.value = null;
+    });
+  }
+
   const uuid = Uuid();
   final LocalTaskStore localDatasource =
       kIsWeb ? WebTaskDatasource() : SqliteTaskDatasource();
@@ -34,22 +56,17 @@ void main() {
     useCases: useCases,
     settingsStore: AppSettingsStore(),
     notificationService: NotificationService(),
-    onWebReminder: (title, body) {
-      messengerKey.currentState
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 6),
-            content: Text('$title • $body'),
-          ),
-        );
-    },
+    onWebReminder: showHeadsUpBanner,
   )..initialize();
 
   runApp(
     _AppLifecycleHost(
       controller: controller,
-      messengerKey: messengerKey,
+      bannerNotifier: bannerNotifier,
+      onDisposeTimer: () {
+        bannerTimer?.cancel();
+        bannerNotifier.dispose();
+      },
     ),
   );
 }
@@ -57,11 +74,13 @@ void main() {
 class _AppLifecycleHost extends StatefulWidget {
   const _AppLifecycleHost({
     required this.controller,
-    required this.messengerKey,
+    required this.bannerNotifier,
+    required this.onDisposeTimer,
   });
 
   final TaskController controller;
-  final GlobalKey<ScaffoldMessengerState> messengerKey;
+  final ValueNotifier<HeadsUpReminderData?> bannerNotifier;
+  final VoidCallback onDisposeTimer;
 
   @override
   State<_AppLifecycleHost> createState() => _AppLifecycleHostState();
@@ -85,6 +104,7 @@ class _AppLifecycleHostState extends State<_AppLifecycleHost>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.onDisposeTimer();
     widget.controller.dispose();
     super.dispose();
   }
@@ -93,7 +113,7 @@ class _AppLifecycleHostState extends State<_AppLifecycleHost>
   Widget build(BuildContext context) {
     return DailyTasksApp(
       controller: widget.controller,
-      scaffoldMessengerKey: widget.messengerKey,
+      bannerNotifier: widget.bannerNotifier,
     );
   }
 }
@@ -102,11 +122,11 @@ class DailyTasksApp extends StatelessWidget {
   const DailyTasksApp({
     super.key,
     required this.controller,
-    this.scaffoldMessengerKey,
+    this.bannerNotifier,
   });
 
   final TaskController controller;
-  final GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey;
+  final ValueNotifier<HeadsUpReminderData?>? bannerNotifier;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +137,6 @@ class DailyTasksApp extends StatelessWidget {
 
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          scaffoldMessengerKey: scaffoldMessengerKey,
           title: controller.strings.appTitle,
           locale: Locale(settings.localeCode),
           supportedLocales: const [
@@ -140,7 +159,130 @@ class DailyTasksApp extends StatelessWidget {
             colorSchemeSeed: const Color(0xFF14B8A6),
             brightness: Brightness.dark,
           ),
+          builder: (context, child) {
+            if (bannerNotifier == null) {
+              return child ?? const SizedBox.shrink();
+            }
+            return Stack(
+              children: [
+                if (child != null) child,
+                _HeadsUpReminderOverlay(
+                  bannerNotifier: bannerNotifier!,
+                  headerText: controller.strings.reminderBannerHeader,
+                ),
+              ],
+            );
+          },
           home: HomeScreen(controller: controller),
+        );
+      },
+    );
+  }
+}
+
+class _HeadsUpReminderOverlay extends StatelessWidget {
+  const _HeadsUpReminderOverlay({
+    required this.bannerNotifier,
+    required this.headerText,
+  });
+
+  final ValueNotifier<HeadsUpReminderData?> bannerNotifier;
+  final String headerText;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<HeadsUpReminderData?>(
+      valueListenable: bannerNotifier,
+      builder: (context, data, _) {
+        if (data == null) return const SizedBox.shrink();
+
+        return Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Material(
+                elevation: 10,
+                borderRadius: BorderRadius.circular(16),
+                color: const Color(0xFF0F766E),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => bannerNotifier.value = null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.notifications_active_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                headerText,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                data.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              if (data.body.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  data.body,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => bannerNotifier.value = null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         );
       },
     );
