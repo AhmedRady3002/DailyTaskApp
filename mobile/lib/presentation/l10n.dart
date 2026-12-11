@@ -91,6 +91,9 @@ class AppStrings {
   String get reminderBannerHeader => isArabic
       ? 'تذكير مهمة'
       : 'Task Reminder';
+  String get exactAlarmTitle => isArabic
+      ? 'تفعيل دقة التنبيهات في الخلفية'
+      : 'Enable exact background alarms';
 
   String get notifDone => isArabic ? 'تم' : 'Done';
   String get notifSnooze => isArabic ? 'تأجيل ١٠ د' : 'Snooze 10m';

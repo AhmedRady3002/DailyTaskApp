@@ -485,6 +485,14 @@ class TaskController extends ChangeNotifier {
     );
   }
 
+  Future<bool> hasExactAlarmPermission() {
+    return _notifications.hasExactAlarmPermission();
+  }
+
+  Future<void> requestExactAlarmSettings() {
+    return _notifications.requestExactAlarmSettings();
+  }
+
   Future<void> _syncReminderForTask(TaskItem task) async {
     if (!_settings.remindersEnabled) return;
     try {
@@ -517,6 +525,7 @@ class TaskController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _stopSyncTimers();
+    _notifications.disposeTimers();
     _removeOnlineListener?.call();
     _removeOnlineListener = null;
     super.dispose();

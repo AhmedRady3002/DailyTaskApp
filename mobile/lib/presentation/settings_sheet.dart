@@ -126,13 +126,31 @@ class _SettingsSheet extends StatelessWidget {
                   },
                 ),
                 if (settings.remindersEnabled) ...[
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      onPressed: () => controller.sendTestNotification(),
-                      icon: const Icon(Icons.notifications_active_outlined),
-                      label: Text(strings.testNotification),
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => controller.sendTestNotification(),
+                        icon: const Icon(Icons.notifications_active_outlined),
+                        label: Text(strings.testNotification),
+                      ),
+                      if (!kIsWeb)
+                        FutureBuilder<bool>(
+                          future: controller.hasExactAlarmPermission(),
+                          builder: (context, snap) {
+                            if (snap.data != false) {
+                              return const SizedBox.shrink();
+                            }
+                            return OutlinedButton.icon(
+                              onPressed: () =>
+                                  controller.requestExactAlarmSettings(),
+                              icon: const Icon(Icons.alarm_on_outlined),
+                              label: Text(strings.exactAlarmTitle),
+                            );
+                          },
+                        ),
+                    ],
                   ),
                   if (kIsWeb && webPerm == 'denied') ...[
                     const SizedBox(height: 8),

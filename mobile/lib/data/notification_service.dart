@@ -17,7 +17,8 @@ typedef NotificationActionHandler = Future<void> Function(
 typedef ReminderBannerCallback = void Function(String title, String body);
 
 /// Local reminders service supporting WhatsApp-style heads-up Android/iOS
-/// notifications with sound + quick actions, and Web Notification + audio chime.
+/// notifications with sound + quick actions, in-app precision timers on all
+/// platforms, and Web Notification + audio chime.
 class NotificationService {
   NotificationService();
 
@@ -30,7 +31,8 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  final Map<String, Timer> _webTimers = {};
+  final Map<String, Timer> _inAppTimers = {};
+  final Set<String> _firedKeys = {};
   bool _initialized = false;
   ReminderBannerCallback? _onReminderBanner;
 
@@ -92,6 +94,27 @@ class NotificationService {
           await androidPlugin.requestNotificationsPermission();
         } catch (_) {}
       }
+    } catch (_) {}
+  }
+
+  Future<bool> hasExactAlarmPermission() async {
+    if (kIsWeb || !_initialized) return true;
+    try {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return true;
+      return await androidPlugin.canScheduleExactNotifications() ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> requestExactAlarmSettings() async {
+    if (kIsWeb || !_initialized) return;
+    try {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.requestExactAlarmsPermission();
     } catch (_) {}
   }
 
@@ -183,10 +206,16 @@ class NotificationService {
       return;
     }
 
-    if (kIsWeb) {
-      _scheduleWebTimer(task, effectiveLocal.difference(now));
-      return;
-    }
+    final fireKey = '${task.id}|$reminderAt';
+    _schedulePrecisionTimer(
+      task,
+      effectiveLocal.difference(now),
+      fireKey: fireKey,
+      doneLabel: doneLabel,
+      snoozeLabel: snoozeLabel,
+    );
+
+    if (kIsWeb) return;
 
     final id = _notificationIdFor(task.id);
     final details = _buildNotificationDetails(
@@ -211,8 +240,13 @@ class NotificationService {
       );
     }
 
+    final canExact = await hasExactAlarmPermission();
     try {
-      await scheduleWithMode(AndroidScheduleMode.exactAllowWhileIdle);
+      await scheduleWithMode(
+        canExact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
+      );
     } on PlatformException {
       try {
         await scheduleWithMode(AndroidScheduleMode.inexactAllowWhileIdle);
@@ -220,19 +254,55 @@ class NotificationService {
     } catch (_) {}
   }
 
-  void _scheduleWebTimer(TaskItem task, Duration delay) {
-    _webTimers[task.id]?.cancel();
+  void _schedulePrecisionTimer(
+    TaskItem task,
+    Duration delay, {
+    required String fireKey,
+    required String doneLabel,
+    required String snoozeLabel,
+  }) {
+    _inAppTimers[task.id]?.cancel();
+    if (_firedKeys.contains(fireKey)) return;
+
     const maxChunk = Duration(hours: 12);
     if (delay > maxChunk) {
-      _webTimers[task.id] = Timer(maxChunk, () {
-        _scheduleWebTimer(task, delay - maxChunk);
+      _inAppTimers[task.id] = Timer(maxChunk, () {
+        _schedulePrecisionTimer(
+          task,
+          delay - maxChunk,
+          fireKey: fireKey,
+          doneLabel: doneLabel,
+          snoozeLabel: snoozeLabel,
+        );
       });
       return;
     }
 
-    _webTimers[task.id] = Timer(delay, () {
-      _webTimers.remove(task.id);
-      showWebNotification(task.title, 'موعد المهمة: ${task.dueDate}');
+    _inAppTimers[task.id] = Timer(delay, () async {
+      _inAppTimers.remove(task.id);
+      if (_firedKeys.contains(fireKey)) return;
+      _firedKeys.add(fireKey);
+
+      if (kIsWeb) {
+        showWebNotification(task.title, 'موعد المهمة: ${task.dueDate}');
+        _onReminderBanner?.call(task.title, task.dueDate);
+        return;
+      }
+
+      try {
+        await _plugin.show(
+          _notificationIdFor(task.id),
+          task.title,
+          'موعد المهمة: ${task.dueDate}',
+          _buildNotificationDetails(
+            title: task.title,
+            body: 'موعد المهمة: ${task.dueDate}',
+            doneLabel: doneLabel,
+            snoozeLabel: snoozeLabel,
+          ),
+          payload: task.id,
+        );
+      } catch (_) {}
       _onReminderBanner?.call(task.title, task.dueDate);
     });
   }
@@ -285,27 +355,25 @@ class NotificationService {
   }
 
   Future<void> cancelTaskReminder(String taskId) async {
-    if (kIsWeb) {
-      _webTimers.remove(taskId)?.cancel();
-      return;
-    }
-    if (!_initialized) return;
+    _inAppTimers.remove(taskId)?.cancel();
+    if (kIsWeb || !_initialized) return;
     try {
       await _plugin.cancel(_notificationIdFor(taskId));
     } catch (_) {}
   }
 
   Future<void> cancelAll() async {
-    if (kIsWeb) {
-      for (final timer in _webTimers.values) {
-        timer.cancel();
-      }
-      _webTimers.clear();
-      return;
-    }
-    if (!_initialized) return;
+    disposeTimers();
+    if (kIsWeb || !_initialized) return;
     try {
       await _plugin.cancelAll();
     } catch (_) {}
+  }
+
+  void disposeTimers() {
+    for (final timer in _inAppTimers.values) {
+      timer.cancel();
+    }
+    _inAppTimers.clear();
   }
 }
