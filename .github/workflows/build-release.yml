@@ -48,15 +48,22 @@ jobs:
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
           cp android/app/proguard-rules.pro /tmp/proguard-rules.pro
+          cp -r android/app/src/main/res /tmp/android_res
           cp web/index.html /tmp/web_index.html
           cp web/manifest.json /tmp/web_manifest.json
+          cp web/favicon.png /tmp/web_favicon.png
+          cp -r web/icons /tmp/web_icons
           cp test/widget_test.dart /tmp/widget_test.dart
           flutter create --platforms=android,web --project-name daily_tasks_app .
-          mkdir -p android/app/src/main web test
+          mkdir -p android/app/src/main/res web/icons test
+          rm -rf android/app/src/main/res/mipmap-*
           cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp /tmp/proguard-rules.pro android/app/proguard-rules.pro
+          cp -r /tmp/android_res/* android/app/src/main/res/
           cp /tmp/web_index.html web/index.html
           cp /tmp/web_manifest.json web/manifest.json
+          cp /tmp/web_favicon.png web/favicon.png
+          cp -r /tmp/web_icons/* web/icons/
           cp /tmp/widget_test.dart test/widget_test.dart
 
           python3 - <<'PY'

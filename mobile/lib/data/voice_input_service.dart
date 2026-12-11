@@ -6,8 +6,8 @@ typedef VoiceResultCallback = void Function(String words, bool isFinal);
 typedef VoiceErrorCallback = void Function(String errorCode);
 typedef VoiceStatusCallback = void Function(bool isListening);
 
-/// Speech-to-text wrapper supporting Arabic (preferring ar-EG) and English
-/// across Android and Web without requesting unnecessary Bluetooth permissions.
+/// Speech-to-text wrapper supporting Arabic (`ar-EG` with `ar` fallback) and
+/// English (`en-US`) across Android and Web without Bluetooth permissions.
 class VoiceInputService {
   VoiceInputService();
 
@@ -61,8 +61,8 @@ class VoiceInputService {
           onResult(result.recognizedWords, result.finalResult);
         },
         localeId: localeId,
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 4),
+        listenFor: const Duration(seconds: 45),
+        pauseFor: const Duration(seconds: 5),
         listenOptions: stt.SpeechListenOptions(
           listenMode: stt.ListenMode.dictation,
           partialResults: true,
@@ -81,18 +81,20 @@ class VoiceInputService {
     }
   }
 
-  Future<String?> _resolveLocaleId(String preferredLangCode) async {
+  /// Resolves an explicit BCP-47 locale tag so Android/Web never silently fall
+  /// back to the device's English default when Arabic is requested.
+  Future<String> _resolveLocaleId(String preferredLangCode) async {
+    final isArabic = preferredLangCode.toLowerCase().startsWith('ar');
+    final defaultTag = isArabic ? 'ar-EG' : 'en-US';
+    final targets = isArabic
+        ? const ['ar_eg', 'ar_sa', 'ar']
+        : const ['en_us', 'en_gb', 'en'];
+
     try {
       final locales = await _speech.locales();
-      if (locales.isEmpty) {
-        return preferredLangCode == 'ar' ? 'ar-EG' : 'en-US';
-      }
+      if (locales.isEmpty) return defaultTag;
 
       String normalize(String id) => id.toLowerCase().replaceAll('-', '_');
-      final targets = preferredLangCode == 'ar'
-          ? const ['ar_eg', 'ar_sa', 'ar']
-          : const ['en_us', 'en_gb', 'en'];
-
       for (final target in targets) {
         for (final locale in locales) {
           final norm = normalize(locale.localeId);
@@ -101,13 +103,13 @@ class VoiceInputService {
           }
         }
       }
-      return null;
+      return defaultTag;
     } on PlatformException catch (err) {
       debugPrint('Failed listing speech locales: $err');
-      return preferredLangCode == 'ar' ? 'ar-EG' : 'en-US';
+      return defaultTag;
     } on MissingPluginException catch (err) {
       debugPrint('Speech locale plugin unavailable: $err');
-      return preferredLangCode == 'ar' ? 'ar-EG' : 'en-US';
+      return defaultTag;
     }
   }
 

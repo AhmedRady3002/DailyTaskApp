@@ -824,3 +824,28 @@ test('pullSync advances compound syncCursor without skipping rows sharing identi
     assert.equal(badRes.json.code, 'VALIDATION_ERROR');
   }
 });
+
+test('task titles allow at least 2000 characters up to 2500 max boundary', async () => {
+  const { api } = setupTestEnv('2026-04-10T12:00:00.000Z');
+  const title2000 = 'أ'.repeat(2000);
+  const create2000 = await api('/api/tasks', {
+    method: 'POST',
+    body: { id: 'long-title-2000', title: title2000, dueDate: '2026-04-10' },
+  });
+  assert.equal(create2000.status, 201);
+  assert.equal(create2000.json.task.title.length, 2000);
+
+  const createMax = await api('/api/tasks', {
+    method: 'POST',
+    body: { id: 'long-title-2500', title: 'a'.repeat(2500), dueDate: '2026-04-10' },
+  });
+  assert.equal(createMax.status, 201);
+  assert.equal(createMax.json.task.title.length, 2500);
+
+  const tooLongCreate = await api('/api/tasks', {
+    method: 'POST',
+    body: { id: 'long-title-2501', title: 'a'.repeat(2501), dueDate: '2026-04-10' },
+  });
+  assert.equal(tooLongCreate.status, 400);
+  assert.equal(tooLongCreate.json.code, 'VALIDATION_ERROR');
+});

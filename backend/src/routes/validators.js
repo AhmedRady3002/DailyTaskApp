@@ -7,7 +7,7 @@ import {
   isValidDateStr,
 } from '../models/task.js';
 
-const MAX_TITLE_LENGTH = 300;
+const MAX_TITLE_LENGTH = 2500;
 const MAX_ID_LENGTH = 100;
 const MAX_SYNC_BATCH = 500;
 

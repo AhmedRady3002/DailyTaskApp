@@ -152,4 +152,9 @@ class AppStrings {
   String get voiceNoSpeech => isArabic
       ? 'لم يتم التقاط صوت واضح — حاول مجدداً'
       : 'No clear speech detected — try again';
+  String get voiceLangArabic => 'عربي';
+  String get voiceLangEnglish => 'EN';
+  String get voiceLangSwitchHint => isArabic
+      ? 'لغة الصوت (اضغط للتبديل والمزج بين عربي و EN):'
+      : 'Voice language (tap to mix Arabic & EN):';
 }

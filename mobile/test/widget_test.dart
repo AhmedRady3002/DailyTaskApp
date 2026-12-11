@@ -55,9 +55,14 @@ class _NoopNotificationService extends NotificationService {
 }
 
 class _FakeVoiceInputService extends VoiceInputService {
-  _FakeVoiceInputService({this.spokenText = 'شراء مستلزمات البيت'});
+  _FakeVoiceInputService({
+    this.spokenText = 'شراء مستلزمات البيت',
+    this.englishSpokenText = 'buy groceries',
+  });
 
   final String spokenText;
+  final String englishSpokenText;
+  final List<String> requestedLanguages = [];
 
   @override
   Future<bool> startListening({
@@ -66,8 +71,12 @@ class _FakeVoiceInputService extends VoiceInputService {
     VoiceErrorCallback? onError,
     VoiceStatusCallback? onListeningChanged,
   }) async {
+    requestedLanguages.add(preferredLangCode);
     onListeningChanged?.call(true);
-    onResult(spokenText, true);
+    onResult(
+      preferredLangCode == 'en' ? englishSpokenText : spokenText,
+      true,
+    );
     onListeningChanged?.call(false);
     return true;
   }
@@ -378,20 +387,20 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('Voice task FAB dictates speech into task title and saves task',
+  testWidgets('Voice task FAB dictates mixed Arabic and English speech into task title and saves task',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
+    final fakeVoice = _FakeVoiceInputService(
+      spokenText: 'مكالمة العميل',
+      englishSpokenText: 'Client Meeting',
+    );
     final controller = _buildController(
-      onHttpRequest: (_) async => http.Response(
-        jsonEncode({
-          'syncCursor': '2026-04-10T09:00:00.000Z',
-          'appliedCount': 0,
-          'tasks': [],
-        }),
-        200,
-      ),
-      voiceInputService:
-          _FakeVoiceInputService(spokenText: 'مكالمة العميل الساعة خمسة'),
+      onHttpRequest: (_) async => _jsonResponse({
+        'syncCursor': '2026-04-10T09:00:00.000Z',
+        'appliedCount': 0,
+        'tasks': [],
+      }),
+      voiceInputService: fakeVoice,
     );
     await controller.initialize();
 
@@ -401,16 +410,46 @@ void main() {
     await tester.tap(find.byIcon(Icons.mic_rounded));
     await tester.pumpAndSettle();
 
-    expect(find.text('مكالمة العميل الساعة خمسة'), findsOneWidget);
+    expect(find.text('مكالمة العميل'), findsOneWidget);
+    expect(fakeVoice.requestedLanguages, ['ar']);
+
+    // Switch voice language to EN and dictate English phrase appended to Arabic
+    await tester.ensureVisible(find.text('EN'));
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.mic_none_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مكالمة العميل Client Meeting'), findsOneWidget);
+    expect(fakeVoice.requestedLanguages, ['ar', 'en']);
 
     await tester.ensureVisible(find.text('حفظ'));
     await tester.tap(find.text('حفظ'));
     await tester.pumpAndSettle();
 
-    expect(find.text('مكالمة العميل الساعة خمسة'), findsOneWidget);
+    expect(find.text('مكالمة العميل Client Meeting'), findsOneWidget);
     expect(controller.tasks.length, 1);
 
     await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  test('TaskController accepts 2000+ character task titles', () async {
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
+    final controller = _buildController(
+      onHttpRequest: (_) async => _jsonResponse({
+        'syncCursor': '2026-04-10T09:00:00.000Z',
+        'appliedCount': 0,
+        'tasks': [],
+      }),
+    );
+    await controller.initialize();
+    final longTitle = 'م' * 2000;
+    await controller.addTask(title: longTitle);
+
+    expect(controller.tasks.length, 1);
+    expect(controller.tasks.first.title.length, 2000);
     controller.dispose();
   });
 }

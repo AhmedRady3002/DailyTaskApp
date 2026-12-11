@@ -70,12 +70,13 @@ class _TaskEditorSheet extends StatefulWidget {
 }
 
 class _TaskEditorSheetState extends State<_TaskEditorSheet> {
-  static const int _maxTitleLength = 300;
+  static const int _maxTitleLength = 2500;
 
   late final TextEditingController _titleController;
   late String _dueDate;
   late bool _isStarred;
   late RepeatRule _repeatRule;
+  late String _voiceLangCode;
   TimeOfDay? _reminderTime;
   bool _clearedReminder = false;
   bool _isListening = false;
@@ -94,6 +95,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
     _dueDate = t?.dueDate ?? _todayStr;
     _isStarred = t?.isStarred ?? false;
     _repeatRule = t?.repeatRule ?? RepeatRule.none;
+    _voiceLangCode = widget.strings.localeCode == 'en' ? 'en' : 'ar';
 
     if (t?.reminderAt != null) {
       final parsed = DateTime.tryParse(t!.reminderAt!)?.toLocal();
@@ -168,7 +170,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
     });
 
     final started = await voice.startListening(
-      preferredLangCode: widget.strings.localeCode,
+      preferredLangCode: _voiceLangCode,
       onResult: _applySpokenText,
       onError: _handleVoiceError,
       onListeningChanged: (listening) {
@@ -183,6 +185,23 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
         _isListening = false;
         _voiceError = widget.strings.voiceUnavailable;
       });
+    }
+  }
+
+  Future<void> _switchVoiceLanguage(String nextCode) async {
+    if (_voiceLangCode == nextCode) return;
+    final wasListening = _isListening;
+    if (wasListening) {
+      await widget.voiceInput?.stopListening();
+    }
+    if (!mounted) return;
+    setState(() {
+      _voiceLangCode = nextCode;
+      _voiceError = null;
+      _isListening = false;
+    });
+    if (wasListening) {
+      await _toggleVoice();
     }
   }
 
@@ -287,6 +306,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
           TextField(
             controller: _titleController,
             autofocus: !widget.autoStartVoice,
+            minLines: 1,
+            maxLines: 5,
             maxLength: _maxTitleLength,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submit(),
@@ -311,6 +332,32 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                     ),
             ),
           ),
+          if (widget.voiceInput != null) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  s.voiceLangSwitchHint,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+                ChoiceChip(
+                  label: Text(s.voiceLangArabic),
+                  selected: _voiceLangCode == 'ar',
+                  onSelected: (_) => _switchVoiceLanguage('ar'),
+                ),
+                ChoiceChip(
+                  label: Text(s.voiceLangEnglish),
+                  selected: _voiceLangCode == 'en',
+                  onSelected: (_) => _switchVoiceLanguage('en'),
+                ),
+              ],
+            ),
+          ],
           if (_isListening) ...[
             const SizedBox(height: 6),
             Container(
