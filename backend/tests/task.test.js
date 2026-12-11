@@ -625,7 +625,7 @@ test('EXPLAIN QUERY PLAN verifies every core query uses an index (no full table 
     { name: 'CLEAR_COMPLETED_FOR_DATE', sql: SQL.CLEAR_COMPLETED_FOR_DATE, params: ['2026-04-10T09:00:00.000Z', '2026-04-10'] },
     { name: 'CLEAR_ALL_COMPLETED', sql: SQL.CLEAR_ALL_COMPLETED, params: ['2026-04-10T09:00:00.000Z'] },
     { name: 'REORDER_ONE', sql: SQL.REORDER_ONE, params: [0, '2026-04-10T09:00:00.000Z', 'id-1'] },
-    { name: 'LIST_CHANGES_SINCE', sql: SQL.LIST_CHANGES_SINCE, params: ['', 500] },
+    { name: 'LIST_CHANGES_SINCE', sql: SQL.LIST_CHANGES_SINCE, params: ['', '', 500] },
   ];
 
   for (const q of queriesWithParams) {
@@ -644,17 +644,28 @@ test('EXPLAIN QUERY PLAN verifies every core query uses an index (no full table 
   }
 });
 
-test('pullSync advances syncCursor to last returned row when results hit limit', async () => {
+test('pullSync advances compound syncCursor without skipping rows sharing identical server_updated_at', async () => {
   const { api } = setupTestEnv('2026-04-10T12:00:00.000Z');
 
-  await api('/api/tasks', { method: 'POST', body: { id: 'p-1', title: 'First', dueDate: '2026-04-10' } });
-  await api('/api/tasks', { method: 'POST', body: { id: 'p-2', title: 'Second', dueDate: '2026-04-10' } });
-  await api('/api/tasks', { method: 'POST', body: { id: 'p-3', title: 'Third', dueDate: '2026-04-10' } });
+  await api('/api/tasks/sync', {
+    method: 'POST',
+    body: {
+      since: '',
+      changes: [
+        { id: 'p-1', title: 'First', dueDate: '2026-04-10' },
+        { id: 'p-2', title: 'Second', dueDate: '2026-04-10' },
+        { id: 'p-3', title: 'Third', dueDate: '2026-04-10' },
+      ],
+    },
+  });
 
   const page1 = await api('/api/tasks/sync?limit=2');
   assert.equal(page1.status, 200);
   assert.equal(page1.json.tasks.length, 2);
-  assert.equal(page1.json.syncCursor, page1.json.tasks[1].serverUpdatedAt);
+  assert.equal(
+    page1.json.syncCursor,
+    `${page1.json.tasks[1].serverUpdatedAt}|${page1.json.tasks[1].id}`
+  );
 
   const page2 = await api(
     `/api/tasks/sync?since=${encodeURIComponent(page1.json.syncCursor)}&limit=2`

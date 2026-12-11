@@ -85,7 +85,6 @@ class SyncTaskRepository implements TaskRepository {
   @override
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
-    String? apiToken,
   }) async {
     final dirtyTasks = await _local.getDirtyTasks();
     final pushedVersions = dirtyTasks
@@ -95,7 +94,6 @@ class SyncTaskRepository implements TaskRepository {
 
     final remoteResult = await _remote.pushAndPullSync(
       baseUrl: baseUrl,
-      apiToken: apiToken,
       since: since,
       changes: dirtyTasks,
     );

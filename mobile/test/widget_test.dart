@@ -17,24 +17,23 @@ class _NoopNotificationService extends NotificationService {
   @override
   Future<void> initialize(
     NotificationActionHandler onAction, {
-    ReminderBannerCallback? onWebReminder,
+    ReminderBannerCallback? onReminderBanner,
+    ReminderFiredCallback? onReminderFired,
   }) async {}
 
   @override
   Future<void> scheduleTaskReminder(
-    TaskItem task, {
-    required String doneLabel,
-    required String snoozeLabel,
-  }) async {
+    TaskItem task,
+    ReminderContentConfig content,
+  ) async {
     scheduledCount++;
   }
 
   @override
   Future<void> syncAllReminders(
-    List<TaskItem> tasks, {
-    required String doneLabel,
-    required String snoozeLabel,
-  }) async {}
+    List<TaskItem> tasks,
+    ReminderContentConfig content,
+  ) async {}
 
   @override
   Future<void> showTestNotification({
@@ -56,7 +55,7 @@ class _NoopNotificationService extends NotificationService {
 class _FakeTaskRepository implements TaskRepository {
   final List<TaskItem> items = [];
   bool failSyncOffline = false;
-  bool failSyncAuth = false;
+  bool failSyncFormat = false;
   int syncCalls = 0;
 
   @override
@@ -121,16 +120,13 @@ class _FakeTaskRepository implements TaskRepository {
       0;
 
   @override
-  Future<SyncSummary> syncWithServer({
-    required String baseUrl,
-    String? apiToken,
-  }) async {
+  Future<SyncSummary> syncWithServer({required String baseUrl}) async {
     syncCalls++;
-    if (failSyncAuth) {
-      throw const RemoteSyncException(statusCode: 401, message: 'Unauthorized');
+    if (failSyncFormat) {
+      throw const FormatException('Malformed payload');
     }
     if (failSyncOffline) {
-      throw Exception('Network unreachable');
+      throw const RemoteNetworkException('Network unreachable');
     }
     return const SyncSummary(
       pushedCount: 1,
@@ -171,7 +167,6 @@ void main() {
 
     expect(find.text('المهام اليومية'), findsOneWidget);
     expect(find.text('مراجعة الخطة'), findsOneWidget);
-    expect(controller.settings.hasSyncConfigured, isTrue);
 
     await tester.tap(find.byType(Checkbox).first);
     await tester.pumpAndSettle();
@@ -188,7 +183,8 @@ void main() {
     controller.dispose();
   });
 
-  test('TaskController uses automatic default sync and retries offline', () async {
+  test('TaskController classifies network errors as offline and data errors as error',
+      () async {
     SharedPreferences.setMockInitialValues({});
     final repo = _FakeTaskRepository()..failSyncOffline = true;
     final useCases = TaskUseCases(
@@ -203,11 +199,16 @@ void main() {
     );
 
     await controller.initialize();
-    await Future<void>.delayed(Duration.zero);
+    await controller.syncNow();
     expect(controller.syncState, SyncState.offline);
     expect(controller.pendingSyncCount, 1);
 
     repo.failSyncOffline = false;
+    repo.failSyncFormat = true;
+    await controller.syncNow();
+    expect(controller.syncState, SyncState.error);
+
+    repo.failSyncFormat = false;
     await controller.syncNow();
     expect(controller.syncState, SyncState.synced);
     expect(controller.pendingSyncCount, 0);

@@ -28,7 +28,8 @@ export function createTaskService({
 
   function resolveSyncCursor(rows, limit, now) {
     if (rows.length >= limit && rows.length > 0) {
-      return rows[rows.length - 1].server_updated_at || now;
+      const last = rows[rows.length - 1];
+      return last.server_updated_at ? `${last.server_updated_at}|${last.id}` : now;
     }
     return now;
   }
@@ -271,7 +272,7 @@ export function createTaskService({
 
       const { appliedCount, rows } = await repository.applySyncBatch({
         changes: normalized,
-        sinceIso: since,
+        sinceCursor: since,
         serverNowIso: now,
         limit,
       });

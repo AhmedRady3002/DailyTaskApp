@@ -162,9 +162,8 @@ class TaskUseCases {
 
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
-    String? apiToken,
   }) {
-    return repository.syncWithServer(baseUrl: baseUrl, apiToken: apiToken);
+    return repository.syncWithServer(baseUrl: baseUrl);
   }
 
   Future<int> getPendingSyncCount() {

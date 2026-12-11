@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../data/platform_bridge.dart';
 import 'task_controller.dart';
 
 Future<void> showSettingsSheet(
@@ -37,7 +36,8 @@ class _SettingsSheet extends StatelessWidget {
     }
     final syncedAt = controller.lastSyncedAt;
     if (syncedAt != null && syncedAt.isNotEmpty) {
-      final dt = DateTime.tryParse(syncedAt)?.toLocal();
+      final rawIso = syncedAt.split('|').first;
+      final dt = DateTime.tryParse(rawIso)?.toLocal();
       if (dt != null) {
         final hh = dt.hour.toString().padLeft(2, '0');
         final mm = dt.minute.toString().padLeft(2, '0');
@@ -55,7 +55,7 @@ class _SettingsSheet extends StatelessWidget {
         final settings = controller.settings;
         final strings = controller.strings;
         final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-        final webPerm = kIsWeb ? getWebNotificationPermission() : 'granted';
+        final webPerm = controller.webNotificationPermission;
 
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
@@ -135,20 +135,12 @@ class _SettingsSheet extends StatelessWidget {
                         icon: const Icon(Icons.notifications_active_outlined),
                         label: Text(strings.testNotification),
                       ),
-                      if (!kIsWeb)
-                        FutureBuilder<bool>(
-                          future: controller.hasExactAlarmPermission(),
-                          builder: (context, snap) {
-                            if (snap.data != false) {
-                              return const SizedBox.shrink();
-                            }
-                            return OutlinedButton.icon(
-                              onPressed: () =>
-                                  controller.requestExactAlarmSettings(),
-                              icon: const Icon(Icons.alarm_on_outlined),
-                              label: Text(strings.exactAlarmTitle),
-                            );
-                          },
+                      if (!kIsWeb && !controller.canScheduleExactAlarms)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              controller.requestExactAlarmSettings(),
+                          icon: const Icon(Icons.alarm_on_outlined),
+                          label: Text(strings.exactAlarmTitle),
                         ),
                     ],
                   ),

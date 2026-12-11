@@ -15,6 +15,7 @@ class HomeScreen extends StatelessWidget {
     final result = await showTaskEditorSheet(
       context,
       strings: controller.strings,
+      onPrepareReminder: controller.prepareForReminders,
     );
     if (result == null) return;
 
@@ -32,6 +33,7 @@ class HomeScreen extends StatelessWidget {
       context,
       strings: controller.strings,
       initialTask: task,
+      onPrepareReminder: controller.prepareForReminders,
     );
     if (result == null) return;
 
@@ -83,8 +85,7 @@ class HomeScreen extends StatelessWidget {
                   icon: const Icon(Icons.cleaning_services_outlined, size: 18),
                   label: Text(s.clearCompleted),
                 ),
-              if (controller.settings.hasSyncConfigured)
-                _SyncStatusButton(controller: controller),
+              _SyncStatusButton(controller: controller),
               IconButton(
                 tooltip: s.settingsTitle,
                 icon: const Icon(Icons.settings_outlined),
@@ -231,7 +232,7 @@ class _SyncStatusButton extends StatelessWidget {
       SyncState.syncing || SyncState.idle => (
           Icons.cloud_sync_outlined,
           null,
-          s.syncNow,
+          s.syncAutoActive,
         ),
     };
 

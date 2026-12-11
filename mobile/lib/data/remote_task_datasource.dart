@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -13,6 +14,15 @@ class RemoteSyncException implements Exception {
   final int? statusCode;
 
   bool get isAuthError => statusCode == 401 || statusCode == 403;
+
+  @override
+  String toString() => message;
+}
+
+class RemoteNetworkException implements Exception {
+  const RemoteNetworkException(this.message);
+
+  final String message;
 
   @override
   String toString() => message;
@@ -38,30 +48,29 @@ class RemoteTaskDatasource {
 
   Future<RemoteSyncResponse> pushAndPullSync({
     required String baseUrl,
-    String? apiToken,
     required String since,
     required List<TaskItem> changes,
   }) async {
     final normalizedBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final uri = Uri.parse('$normalizedBase/api/tasks/sync');
 
-    final headers = <String, String>{
-      'Content-Type': 'application/json',
-    };
-    if (apiToken != null && apiToken.trim().isNotEmpty) {
-      headers['Authorization'] = 'Bearer ${apiToken.trim()}';
+    final http.Response response;
+    try {
+      response = await _client
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'since': since,
+              'changes': changes.map((t) => t.toJson()).toList(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+    } on TimeoutException catch (err) {
+      throw RemoteNetworkException('Sync request timed out: $err');
+    } on http.ClientException catch (err) {
+      throw RemoteNetworkException('Network error during sync: $err');
     }
-
-    final response = await _client
-        .post(
-          uri,
-          headers: headers,
-          body: jsonEncode({
-            'since': since,
-            'changes': changes.map((t) => t.toJson()).toList(),
-          }),
-        )
-        .timeout(const Duration(seconds: 15));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw RemoteSyncException(

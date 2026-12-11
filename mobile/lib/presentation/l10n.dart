@@ -38,7 +38,6 @@ class AppStrings {
       };
 
   String get reminder => isArabic ? 'تذكير' : 'Reminder';
-  String get clearReminder => isArabic ? 'إزالة التذكير' : 'Remove reminder';
   String get rolledOverBadge => isArabic ? 'مرحّلة' : 'Rolled over';
   String get priorityStar => isArabic ? 'أولوية' : 'Priority';
 
@@ -55,7 +54,6 @@ class AppStrings {
       isArabic ? 'المزامنة السحابية' : 'Cloud Sync';
   String get syncAutoActive =>
       isArabic ? 'مفعّلة تلقائياً في الخلفية' : 'Automatic background sync active';
-  String get syncNow => isArabic ? 'مزامنة الآن' : 'Sync now';
   String get syncDone => isArabic ? 'متزامن تلقائياً' : 'Synced automatically';
   String get syncInProgress => isArabic ? 'جاري المزامنة...' : 'Syncing...';
   String get syncOfflineQueued => isArabic
@@ -64,15 +62,14 @@ class AppStrings {
   String get syncPendingLabel => isArabic
       ? 'بانتظار المزامنة'
       : 'Pending sync';
-  String get syncUrlRequired => isArabic
-      ? 'تعذّر الاتصال بالخادم'
-      : 'Could not reach server';
   String get syncAuthError => isArabic
       ? 'تعذّر التحقق من الخادم'
       : 'Server authorization error';
   String get syncErrorGeneric => isArabic
       ? 'تعذّرت المزامنة مؤقتاً'
       : 'Temporary sync issue';
+  String reminderBody(String dueDate) =>
+      isArabic ? 'موعد المهمة: $dueDate' : 'Due: $dueDate';
   String get testNotification => isArabic
       ? 'اختبار الإشعار والصوت'
       : 'Test notification & sound';
@@ -82,9 +79,6 @@ class AppStrings {
   String get testNotificationBody => isArabic
       ? 'الإشعارات والصوت يعملان بنجاح'
       : 'Notifications and sound are working';
-  String get testNotificationSent => isArabic
-      ? 'تم إرسال إشعار تجريبي'
-      : 'Test notification sent';
   String get webNotifBlockedHint => isArabic
       ? 'إشعارات المتصفح محظورة من إعدادات المتصفح — اسمح بها ليظهر التنبيه خارج الصفحة'
       : 'Browser notifications are blocked — allow them in site settings for outside-tab alerts';

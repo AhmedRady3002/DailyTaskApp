@@ -146,9 +146,9 @@ const SQL = {
   LIST_CHANGES_SINCE: `
     SELECT ${SYNC_TASK_COLUMNS}
     FROM tasks
-    WHERE server_updated_at > ?1
+    WHERE (server_updated_at, id) > (?1, ?2)
     ORDER BY server_updated_at ASC, id ASC
-    LIMIT ?2
+    LIMIT ?3
   `,
   UPSERT_SYNC_LWW: `
     INSERT INTO tasks (
@@ -187,6 +187,18 @@ const PATCH_COLUMN_MAP = Object.freeze({
   reminderFired: 'reminder_fired',
   sortOrder: 'sort_order',
 });
+
+function parseSinceCursor(sinceCursor) {
+  if (!sinceCursor) return { sinceIso: '', sinceId: '' };
+  const sepIdx = sinceCursor.indexOf('|');
+  if (sepIdx === -1) {
+    return { sinceIso: sinceCursor, sinceId: '' };
+  }
+  return {
+    sinceIso: sinceCursor.slice(0, sepIdx),
+    sinceId: sinceCursor.slice(sepIdx + 1),
+  };
+}
 
 function bindTaskInsert(stmt, task, serverUpdatedAt) {
   return stmt.bind(
@@ -373,10 +385,11 @@ export function createTaskRepository(db) {
       return results.reduce((sum, r) => sum + (r?.meta?.changes ?? 0), 0);
     },
 
-    async listChangesSince(sinceIso, limit = 500) {
+    async listChangesSince(sinceCursor, limit = 500) {
+      const { sinceIso, sinceId } = parseSinceCursor(sinceCursor);
       const result = await db
         .prepare(SQL.LIST_CHANGES_SINCE)
-        .bind(sinceIso ?? '', limit)
+        .bind(sinceIso, sinceId, limit)
         .all();
       return result?.results ?? [];
     },
@@ -386,7 +399,7 @@ export function createTaskRepository(db) {
      * on client `updated_at`, stamping `server_updated_at` with `serverNowIso`
      * so offline edits always propagate to other devices polling by server cursor.
      */
-    async applySyncBatch({ changes, sinceIso, serverNowIso, limit = 500 }) {
+    async applySyncBatch({ changes, sinceCursor, serverNowIso, limit = 500 }) {
       const baseUpsert = db.prepare(SQL.UPSERT_SYNC_LWW);
       const statements = changes.map((task) =>
         baseUpsert.bind(
@@ -408,8 +421,9 @@ export function createTaskRepository(db) {
         )
       );
 
+      const { sinceIso: cursorIso, sinceId } = parseSinceCursor(sinceCursor);
       statements.push(
-        db.prepare(SQL.LIST_CHANGES_SINCE).bind(sinceIso ?? '', limit)
+        db.prepare(SQL.LIST_CHANGES_SINCE).bind(cursorIso, sinceId, limit)
       );
 
       const results = await db.batch(statements);

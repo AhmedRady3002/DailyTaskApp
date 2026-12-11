@@ -4,53 +4,43 @@ import 'package:flutter/material.dart';
 
 import '../data/app_settings_store.dart';
 import '../data/notification_service.dart';
-import '../data/platform_bridge.dart';
-import '../data/remote_task_datasource.dart';
 import '../domain/task.dart';
 import '../domain/task_use_cases.dart';
 import 'l10n.dart';
+import 'sync_coordinator.dart';
 
-enum SyncState {
-  idle,
-  syncing,
-  synced,
-  offline,
-  error,
-}
+export 'sync_coordinator.dart' show SyncState;
 
 class TaskController extends ChangeNotifier {
   TaskController({
     required TaskUseCases useCases,
     required AppSettingsStore settingsStore,
     required NotificationService notificationService,
-    ReminderBannerCallback? onWebReminder,
+    ReminderBannerCallback? onReminderBanner,
   })  : _useCases = useCases,
         _settingsStore = settingsStore,
         _notifications = notificationService,
-        _onWebReminder = onWebReminder;
+        _onReminderBanner = onReminderBanner {
+    _sync = SyncCoordinator(
+      useCases: _useCases,
+      baseUrlProvider: () => _settings.syncBaseUrl,
+      stringsProvider: () => strings,
+      onRemoteDataPulled: reloadTasks,
+      onStateChanged: _safeNotify,
+    );
+  }
 
   final TaskUseCases _useCases;
   final AppSettingsStore _settingsStore;
   final NotificationService _notifications;
-  final ReminderBannerCallback? _onWebReminder;
+  final ReminderBannerCallback? _onReminderBanner;
+  late final SyncCoordinator _sync;
 
   AppSettings _settings = const AppSettings();
   TaskScope _scope = TaskScope.today;
   List<TaskItem> _tasks = const [];
   bool _isLoading = true;
-  bool _isSyncing = false;
-  bool _syncQueuedWhileBusy = false;
-  int _mutationEpoch = 0;
-  SyncState _syncState = SyncState.idle;
-  int _pendingSyncCount = 0;
-  String? _lastSyncedAt;
-  String? _statusMessage;
-
-  Timer? _autoSyncDebounce;
-  Timer? _retrySyncTimer;
-  Timer? _periodicSyncTimer;
-  int _retryAttempt = 0;
-  VoidCallbackFn? _removeOnlineListener;
+  bool _canScheduleExactAlarms = true;
   bool _disposed = false;
 
   AppSettings get settings => _settings;
@@ -58,13 +48,22 @@ class TaskController extends ChangeNotifier {
   TaskScope get scope => _scope;
   List<TaskItem> get tasks => _tasks;
   bool get isLoading => _isLoading;
-  bool get isSyncing => _isSyncing;
-  SyncState get syncState => _syncState;
-  int get pendingSyncCount => _pendingSyncCount;
-  String? get lastSyncedAt => _lastSyncedAt;
-  String? get statusMessage => _statusMessage;
+  bool get isSyncing => _sync.isSyncing;
+  SyncState get syncState => _sync.state;
+  int get pendingSyncCount => _sync.pendingCount;
+  String? get lastSyncedAt => _sync.lastSyncedAt;
+  String? get statusMessage => _sync.statusMessage;
+  bool get canScheduleExactAlarms => _canScheduleExactAlarms;
+  String get webNotificationPermission =>
+      _notifications.webNotificationPermission;
 
   bool get hasCompletedTasks => _tasks.any((t) => t.isDone);
+
+  ReminderContentConfig get _reminderContent => ReminderContentConfig(
+        doneLabel: strings.notifDone,
+        snoozeLabel: strings.notifSnooze,
+        formatBody: strings.reminderBody,
+      );
 
   void _safeNotify() {
     if (!_disposed) {
@@ -89,63 +88,35 @@ class TaskController extends ChangeNotifier {
     _safeNotify();
 
     _settings = await _settingsStore.load();
-    _removeOnlineListener ??= registerOnlineListener(() {
-      if (_settings.hasSyncConfigured) {
-        syncNow(silent: true);
-      }
-    });
+    await _notifications.initialize(
+      _handleNotificationAction,
+      onReminderBanner: _onReminderBanner,
+      onReminderFired: _markReminderFired,
+    );
+    _canScheduleExactAlarms = await _notifications.hasExactAlarmPermission();
 
-    try {
-      await _notifications.initialize(
-        _handleNotificationAction,
-        onWebReminder: _onWebReminder,
-      );
-    } catch (_) {}
-
-    await refresh(showLoader: false);
+    await reloadTasks();
     _isLoading = false;
     _safeNotify();
 
-    if (_settings.hasSyncConfigured) {
-      final storedLastSync = await _useCases.getLastSyncAt();
-      if (storedLastSync.isNotEmpty) {
-        _lastSyncedAt = storedLastSync;
-        _syncState = _pendingSyncCount > 0 ? SyncState.offline : SyncState.synced;
-        _safeNotify();
-      }
-      _ensurePeriodicSyncTimer();
-      unawaited(syncNow(silent: true));
-    }
-  }
-
-  void _ensurePeriodicSyncTimer() {
-    if (_periodicSyncTimer != null || !_settings.hasSyncConfigured) return;
-    _periodicSyncTimer = Timer.periodic(
-      const Duration(seconds: 60),
-      (_) {
-        if (_settings.hasSyncConfigured && !_isSyncing) {
-          syncNow(silent: true);
-        }
-      },
-    );
-  }
-
-  void _stopSyncTimers() {
-    _autoSyncDebounce?.cancel();
-    _autoSyncDebounce = null;
-    _retrySyncTimer?.cancel();
-    _retrySyncTimer = null;
-    _periodicSyncTimer?.cancel();
-    _periodicSyncTimer = null;
-    _retryAttempt = 0;
+    await _sync.start();
   }
 
   Future<void> onAppResumed() async {
     if (_disposed) return;
-    await refresh(showLoader: false);
-    if (_settings.hasSyncConfigured) {
-      await syncNow(silent: true);
-    }
+    _canScheduleExactAlarms = await _notifications.hasExactAlarmPermission();
+    await reloadTasks();
+    await _sync.syncNow();
+  }
+
+  Future<void> _markReminderFired(String taskId) async {
+    final task = await _useCases.getTaskById(taskId);
+    if (task == null || task.reminderFired) return;
+
+    _sync.recordLocalMutation();
+    await _useCases.updateTask(task, reminderFired: true);
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> _handleNotificationAction(
@@ -159,44 +130,34 @@ class TaskController extends ChangeNotifier {
       if (!task.isDone) {
         await toggleDone(task);
       }
-    } else if (actionId == NotificationService.actionSnooze10) {
+      return;
+    }
+
+    if (actionId == NotificationService.actionSnooze10) {
       final snoozedAt = DateTime.now()
           .add(const Duration(minutes: 10))
           .toUtc()
           .toIso8601String();
-      _mutationEpoch++;
-      final updated = await _useCases.updateTask(
-        task,
-        reminderAt: snoozedAt,
-        reminderFired: false,
-      );
-      await _syncReminderForTask(updated);
-      await refresh(showLoader: false);
-      _scheduleAutoSync();
+      await editTask(task, reminderAt: snoozedAt);
     }
   }
 
   Future<void> setScope(TaskScope nextScope) async {
     if (_scope == nextScope) return;
     _scope = nextScope;
-    await refresh(showLoader: false);
+    await reloadTasks();
   }
 
-  Future<void> refresh({bool showLoader = false}) async {
-    if (showLoader) {
-      _isLoading = true;
-      _safeNotify();
+  Future<void> reloadTasks() async {
+    _tasks = await _useCases.loadTasks(_scope);
+    if (_disposed) return;
+    await _sync.refreshPendingCount();
+    if (_disposed) return;
+    if (_settings.remindersEnabled) {
+      await _notifications.syncAllReminders(_tasks, _reminderContent);
     }
-    try {
-      _tasks = await _useCases.loadTasks(_scope);
-      _pendingSyncCount = await _useCases.getPendingSyncCount();
-      if (_settings.remindersEnabled) {
-        await _syncAllReminders(_tasks);
-      }
-    } finally {
-      _isLoading = false;
-      _safeNotify();
-    }
+    _isLoading = false;
+    _safeNotify();
   }
 
   Future<void> addTask({
@@ -206,7 +167,7 @@ class TaskController extends ChangeNotifier {
     RepeatRule repeatRule = RepeatRule.none,
     String? reminderAt,
   }) async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final created = await _useCases.createTask(
       title: title,
       dueDate: dueDate,
@@ -214,9 +175,9 @@ class TaskController extends ChangeNotifier {
       repeatRule: repeatRule,
       reminderAt: reminderAt,
     );
-    await _syncReminderForTask(created);
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await _scheduleSingleReminder(created);
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> editTask(
@@ -228,7 +189,7 @@ class TaskController extends ChangeNotifier {
     String? reminderAt,
     bool clearReminder = false,
   }) async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final updated = await _useCases.updateTask(
       existing,
       title: title,
@@ -238,9 +199,9 @@ class TaskController extends ChangeNotifier {
       reminderAt: reminderAt,
       clearReminder: clearReminder,
     );
-    await _syncReminderForTask(updated);
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await _scheduleSingleReminder(updated);
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> toggleStar(TaskItem task) async {
@@ -248,7 +209,7 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> toggleDone(TaskItem task) async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final optimisticList = _tasks.map((t) {
       if (t.id == task.id) {
         return t.copyWith(isDone: !t.isDone);
@@ -260,33 +221,33 @@ class TaskController extends ChangeNotifier {
     _safeNotify();
 
     final result = await _useCases.toggleTask(task);
-    await _syncReminderForTask(result.task);
+    await _scheduleSingleReminder(result.task);
     if (result.spawnedTask != null) {
-      await _syncReminderForTask(result.spawnedTask!);
+      await _scheduleSingleReminder(result.spawnedTask!);
     }
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> deleteTask(TaskItem task) async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     _tasks = _tasks.where((t) => t.id != task.id).toList();
     _safeNotify();
 
     await _useCases.deleteTask(task.id);
-    await _safeCancelReminder(task.id);
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await _notifications.cancelTaskReminder(task.id);
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> restoreTask(String id) async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final restored = await _useCases.restoreTask(id);
     if (restored != null) {
-      await _syncReminderForTask(restored);
+      await _scheduleSingleReminder(restored);
     }
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   /// Reorders tasks strictly within the dragged task's (isDone, isStarred) group
@@ -316,7 +277,7 @@ class TaskController extends ChangeNotifier {
     targetIndex = targetIndex.clamp(groupStart, groupEnd);
     if (targetIndex == oldIndex) return;
 
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final list = List<TaskItem>.from(_tasks);
     final item = list.removeAt(oldIndex);
     list.insert(targetIndex, item);
@@ -325,12 +286,12 @@ class TaskController extends ChangeNotifier {
     _safeNotify();
 
     await _useCases.reorderTasks(list.map((t) => t.id).toList());
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> clearCompleted() async {
-    _mutationEpoch++;
+    _sync.recordLocalMutation();
     final completedIds = _tasks.where((t) => t.isDone).map((t) => t.id).toList();
     _tasks = _tasks.where((t) => !t.isDone).toList();
     _safeNotify();
@@ -338,18 +299,16 @@ class TaskController extends ChangeNotifier {
     final dueDate =
         _scope == TaskScope.today ? _useCases.todayDateStr() : null;
     for (final id in completedIds) {
-      await _safeCancelReminder(id);
+      await _notifications.cancelTaskReminder(id);
     }
     await _useCases.clearCompleted(dueDate: dueDate);
-    await refresh(showLoader: false);
-    _scheduleAutoSync();
+    await reloadTasks();
+    _sync.scheduleAutoSync();
   }
 
   Future<void> updateSettings(AppSettings next) async {
     final remindersChanged =
         next.remindersEnabled != _settings.remindersEnabled;
-    final syncChanged = next.syncBaseUrl != _settings.syncBaseUrl ||
-        next.syncApiToken != _settings.syncApiToken;
 
     _settings = next;
     await _settingsStore.save(next);
@@ -357,123 +316,18 @@ class TaskController extends ChangeNotifier {
 
     if (remindersChanged) {
       if (!next.remindersEnabled) {
-        try {
-          await _notifications.cancelAll();
-        } catch (_) {}
+        await _notifications.cancelAll();
       } else {
         await _notifications.prepareUserGestureForReminders();
-        await _syncAllReminders(_tasks);
-      }
-    }
-
-    if (syncChanged) {
-      if (next.hasSyncConfigured) {
-        _ensurePeriodicSyncTimer();
-        await syncNow(silent: false);
-      } else {
-        _stopSyncTimers();
-        _syncState = SyncState.idle;
-        _statusMessage = null;
-        _safeNotify();
+        await _notifications.syncAllReminders(_tasks, _reminderContent);
       }
     }
   }
 
-  void _scheduleAutoSync() {
-    if (_disposed || !_settings.hasSyncConfigured) return;
-    _autoSyncDebounce?.cancel();
-    _autoSyncDebounce = Timer(const Duration(milliseconds: 600), () {
-      if (!_disposed && _settings.hasSyncConfigured) {
-        syncNow(silent: true);
-      }
-    });
-  }
+  Future<void> syncNow() => _sync.syncNow();
 
-  void _scheduleRetrySync() {
-    if (_disposed || !_settings.hasSyncConfigured) return;
-    _retrySyncTimer?.cancel();
-    const backoffSeconds = [5, 15, 30, 60];
-    final idx = _retryAttempt < backoffSeconds.length
-        ? _retryAttempt
-        : backoffSeconds.length - 1;
-    final delay = Duration(seconds: backoffSeconds[idx]);
-    _retryAttempt++;
-
-    _retrySyncTimer = Timer(delay, () {
-      if (!_disposed && _settings.hasSyncConfigured && !_isSyncing) {
-        syncNow(silent: true);
-      }
-    });
-  }
-
-  Future<void> syncNow({bool silent = false}) async {
-    if (_disposed) return;
-    if (_isSyncing) {
-      _syncQueuedWhileBusy = true;
-      return;
-    }
-
-    if (!_settings.hasSyncConfigured) {
-      if (!silent) {
-        _syncState = SyncState.error;
-        _statusMessage = strings.syncUrlRequired;
-        _safeNotify();
-      }
-      return;
-    }
-
-    final startEpoch = _mutationEpoch;
-    _isSyncing = true;
-    _syncState = SyncState.syncing;
-    if (!silent) {
-      _statusMessage = strings.syncInProgress;
-    }
-    _safeNotify();
-
-    try {
-      final summary = await _useCases.syncWithServer(
-        baseUrl: _settings.syncBaseUrl,
-        apiToken: _settings.syncApiToken,
-      );
-      _retryAttempt = 0;
-      _retrySyncTimer?.cancel();
-      _retrySyncTimer = null;
-      _syncState = SyncState.synced;
-      _lastSyncedAt = summary.syncedAt;
-      _statusMessage = strings.syncDone;
-      if (_mutationEpoch == startEpoch) {
-        await refresh(showLoader: false);
-      } else {
-        _syncQueuedWhileBusy = true;
-      }
-    } on RemoteSyncException catch (err) {
-      if (err.isAuthError) {
-        _syncState = SyncState.error;
-        _statusMessage = strings.syncAuthError;
-      } else if ((err.statusCode ?? 0) >= 400 && (err.statusCode ?? 0) < 500) {
-        _syncState = SyncState.error;
-        _statusMessage = strings.syncErrorGeneric;
-      } else {
-        _syncState = SyncState.offline;
-        _statusMessage = strings.syncOfflineQueued;
-        _scheduleRetrySync();
-      }
-      _pendingSyncCount = await _useCases.getPendingSyncCount();
-    } catch (_) {
-      _syncState = SyncState.offline;
-      _statusMessage = strings.syncOfflineQueued;
-      _pendingSyncCount = await _useCases.getPendingSyncCount();
-      _scheduleRetrySync();
-    } finally {
-      _isSyncing = false;
-      _safeNotify();
-      if (_syncQueuedWhileBusy && !_disposed && _settings.hasSyncConfigured) {
-        _syncQueuedWhileBusy = false;
-        unawaited(syncNow(silent: true));
-      } else {
-        _syncQueuedWhileBusy = false;
-      }
-    }
+  void prepareForReminders() {
+    unawaited(_notifications.prepareUserGestureForReminders());
   }
 
   Future<void> sendTestNotification() async {
@@ -485,49 +339,22 @@ class TaskController extends ChangeNotifier {
     );
   }
 
-  Future<bool> hasExactAlarmPermission() {
-    return _notifications.hasExactAlarmPermission();
+  Future<void> requestExactAlarmSettings() async {
+    await _notifications.requestExactAlarmSettings();
+    _canScheduleExactAlarms = await _notifications.hasExactAlarmPermission();
+    _safeNotify();
   }
 
-  Future<void> requestExactAlarmSettings() {
-    return _notifications.requestExactAlarmSettings();
-  }
-
-  Future<void> _syncReminderForTask(TaskItem task) async {
-    if (!_settings.remindersEnabled) return;
-    try {
-      await _notifications.scheduleTaskReminder(
-        task,
-        doneLabel: strings.notifDone,
-        snoozeLabel: strings.notifSnooze,
-      );
-    } catch (_) {}
-  }
-
-  Future<void> _syncAllReminders(List<TaskItem> taskList) async {
-    if (!_settings.remindersEnabled) return;
-    try {
-      await _notifications.syncAllReminders(
-        taskList,
-        doneLabel: strings.notifDone,
-        snoozeLabel: strings.notifSnooze,
-      );
-    } catch (_) {}
-  }
-
-  Future<void> _safeCancelReminder(String taskId) async {
-    try {
-      await _notifications.cancelTaskReminder(taskId);
-    } catch (_) {}
+  Future<void> _scheduleSingleReminder(TaskItem task) async {
+    if (_disposed || !_settings.remindersEnabled) return;
+    await _notifications.scheduleTaskReminder(task, _reminderContent);
   }
 
   @override
   void dispose() {
     _disposed = true;
-    _stopSyncTimers();
+    _sync.dispose();
     _notifications.disposeTimers();
-    _removeOnlineListener?.call();
-    _removeOnlineListener = null;
     super.dispose();
   }
 }

@@ -123,7 +123,6 @@ class _InMemoryTaskRepository implements TaskRepository {
   @override
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
-    String? apiToken,
   }) async {
     return SyncSummary(
       pushedCount: 0,

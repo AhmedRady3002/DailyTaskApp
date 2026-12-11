@@ -64,7 +64,7 @@ void main() {
     useCases: useCases,
     settingsStore: AppSettingsStore(),
     notificationService: NotificationService(),
-    onWebReminder: showHeadsUpBanner,
+    onReminderBanner: showHeadsUpBanner,
   )..initialize();
 
   runApp(
@@ -214,7 +214,7 @@ class _HeadsUpReminderOverlay extends StatelessWidget {
               child: Material(
                 elevation: 10,
                 borderRadius: BorderRadius.circular(16),
-                color: const Color(0xFF0F766E),
+                color: Theme.of(context).colorScheme.primary,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
                   onTap: () => bannerNotifier.value = null,

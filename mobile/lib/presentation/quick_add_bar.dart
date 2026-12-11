@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../data/platform_bridge.dart';
 import '../domain/task.dart';
 import 'l10n.dart';
 
@@ -26,6 +25,7 @@ Future<TaskFormResult?> showTaskEditorSheet(
   BuildContext context, {
   required AppStrings strings,
   TaskItem? initialTask,
+  VoidCallback? onPrepareReminder,
 }) {
   return showModalBottomSheet<TaskFormResult>(
     context: context,
@@ -34,6 +34,7 @@ Future<TaskFormResult?> showTaskEditorSheet(
     builder: (ctx) => _TaskEditorSheet(
       strings: strings,
       initialTask: initialTask,
+      onPrepareReminder: onPrepareReminder,
     ),
   );
 }
@@ -42,10 +43,12 @@ class _TaskEditorSheet extends StatefulWidget {
   const _TaskEditorSheet({
     required this.strings,
     this.initialTask,
+    this.onPrepareReminder,
   });
 
   final AppStrings strings;
   final TaskItem? initialTask;
+  final VoidCallback? onPrepareReminder;
 
   @override
   State<_TaskEditorSheet> createState() => _TaskEditorSheetState();
@@ -103,8 +106,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   }
 
   Future<void> _pickReminderTime() async {
-    unlockWebAudio();
-    requestWebNotificationPermission();
+    widget.onPrepareReminder?.call();
     final picked = await showTimePicker(
       context: context,
       initialTime: _reminderTime ?? const TimeOfDay(hour: 9, minute: 0),
@@ -140,8 +142,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
     if (title.isEmpty) return;
 
     if (_reminderTime != null) {
-      unlockWebAudio();
-      requestWebNotificationPermission();
+      widget.onPrepareReminder?.call();
     }
 
     Navigator.of(context).pop(

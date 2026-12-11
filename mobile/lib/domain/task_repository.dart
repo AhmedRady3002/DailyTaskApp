@@ -50,7 +50,6 @@ abstract class TaskRepository {
 
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
-    String? apiToken,
   });
 
   Future<int> getPendingSyncCount() async => 0;

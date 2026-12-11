@@ -46,29 +46,32 @@ void unlockWebAudio() {
   _ensureAudioCtx();
 }
 
-String getWebNotificationPermission() {
+({JSFunction ctor, String permission})? _notificationApi() {
   try {
-    if (!globalContext.has('Notification')) return 'unsupported';
-    final ctor = globalContext.getProperty<JSObject?>('Notification'.toJS);
-    return ctor?.getProperty<JSString?>('permission'.toJS)?.toDart ?? 'default';
+    if (!globalContext.has('Notification')) return null;
+    final ctor = globalContext.getProperty<JSFunction?>('Notification'.toJS);
+    if (ctor == null) return null;
+    final perm =
+        ctor.getProperty<JSString?>('permission'.toJS)?.toDart ?? 'default';
+    return (ctor: ctor, permission: perm);
   } catch (_) {
-    return 'unsupported';
+    return null;
   }
 }
 
+String getWebNotificationPermission() {
+  return _notificationApi()?.permission ?? 'unsupported';
+}
+
 Future<void> requestWebNotificationPermission() async {
+  final api = _notificationApi();
+  if (api == null || api.permission != 'default') return;
   try {
-    if (!globalContext.has('Notification')) return;
-    final ctor = globalContext.getProperty<JSObject?>('Notification'.toJS);
-    if (ctor == null) return;
-    final perm = ctor.getProperty<JSString?>('permission'.toJS)?.toDart;
-    if (perm == 'default') {
-      final promise = ctor.callMethod<JSPromise<JSAny?>?>(
-        'requestPermission'.toJS,
-      );
-      if (promise != null) {
-        await promise.toDart;
-      }
+    final promise = api.ctor.callMethod<JSPromise<JSAny?>?>(
+      'requestPermission'.toJS,
+    );
+    if (promise != null) {
+      await promise.toDart;
     }
   } catch (_) {}
 }
@@ -122,17 +125,14 @@ void _playWebChime() {
 
 void showWebNotification(String title, String body) {
   _playWebChime();
-  try {
-    if (!globalContext.has('Notification')) return;
-    final ctor = globalContext.getProperty<JSFunction?>('Notification'.toJS);
-    if (ctor == null) return;
-    final perm = ctor.getProperty<JSString?>('permission'.toJS)?.toDart;
-    if (perm != 'granted') return;
+  final api = _notificationApi();
+  if (api == null || api.permission != 'granted') return;
 
+  try {
     final options = JSObject();
     options.setProperty('body'.toJS, body.toJS);
     options.setProperty('icon'.toJS, 'icons/Icon-192.png'.toJS);
     options.setProperty('tag'.toJS, 'daily-tasks-reminder'.toJS);
-    ctor.callAsConstructor<JSObject>(title.toJS, options);
+    api.ctor.callAsConstructor<JSObject>(title.toJS, options);
   } catch (_) {}
 }

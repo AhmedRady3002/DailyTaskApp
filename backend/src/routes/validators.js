@@ -31,16 +31,23 @@ function assertValidTitle(title) {
 /**
  * Validates and normalizes an ISO 8601 timestamp to canonical UTC `.toISOString()`.
  */
+function parseIsoTimestamp(raw, errorMessage) {
+  const parsedMs = Date.parse(raw);
+  if (Number.isNaN(parsedMs)) {
+    throw new ValidationError(errorMessage);
+  }
+  return new Date(parsedMs).toISOString();
+}
+
 function normalizeOptionalIsoTimestamp(value, fieldName) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') {
     throw new ValidationError(`${fieldName} must be a valid ISO timestamp or null`);
   }
-  const parsedMs = Date.parse(value);
-  if (Number.isNaN(parsedMs)) {
-    throw new ValidationError(`${fieldName} must be a valid ISO timestamp or null`);
-  }
-  return new Date(parsedMs).toISOString();
+  return parseIsoTimestamp(
+    value,
+    `${fieldName} must be a valid ISO timestamp or null`
+  );
 }
 
 function normalizeOptionalSinceCursor(value) {
@@ -48,11 +55,16 @@ function normalizeOptionalSinceCursor(value) {
   if (typeof value !== 'string') {
     throw new ValidationError('since must be a valid ISO timestamp');
   }
-  const parsedMs = Date.parse(value);
-  if (Number.isNaN(parsedMs)) {
-    throw new ValidationError('since must be a valid ISO timestamp');
+  const sepIdx = value.indexOf('|');
+  if (sepIdx !== -1) {
+    const iso = parseIsoTimestamp(
+      value.slice(0, sepIdx),
+      'since must be a valid ISO timestamp'
+    );
+    const id = assertNonEmptyId(value.slice(sepIdx + 1), 'since cursor id');
+    return `${iso}|${id}`;
   }
-  return new Date(parsedMs).toISOString();
+  return parseIsoTimestamp(value, 'since must be a valid ISO timestamp');
 }
 
 function assertRepeatRule(value) {
