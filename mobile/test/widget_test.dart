@@ -91,6 +91,14 @@ Map<String, Object> _mockAuthedPrefs({
       'app_last_owner_user_id': userId,
     };
 
+http.Response _jsonResponse(Object body, [int statusCode = 200]) {
+  return http.Response(
+    jsonEncode(body),
+    statusCode,
+    headers: const {'content-type': 'application/json; charset=utf-8'},
+  );
+}
+
 TaskController _buildController({
   required Future<http.Response> Function(http.Request request) onHttpRequest,
   DateTime Function()? nowProvider,
@@ -164,40 +172,34 @@ void main() {
     final controller = _buildController(
       onHttpRequest: (request) async {
         if (request.url.path == '/api/auth/login') {
-          return http.Response(
-            jsonEncode({
-              'token': 'tok-ahmed',
-              'user': {'id': 'u-ahmed', 'username': 'ahmed'},
-            }),
-            200,
-          );
+          return _jsonResponse({
+            'token': 'tok-ahmed',
+            'user': {'id': 'u-ahmed', 'username': 'ahmed'},
+          });
         }
         seenAuthHeader = request.headers['Authorization'];
-        return http.Response(
-          jsonEncode({
-            'syncCursor': '2026-04-10T09:00:00.000Z',
-            'appliedCount': 0,
-            'tasks': [
-              {
-                'id': 'cloud-1',
-                'title': 'مهمة خاصة بحساب أحمد',
-                'isDone': false,
-                'isStarred': false,
-                'dueDate': '2026-04-10',
-                'originDate': '2026-04-10',
-                'repeatRule': 'none',
-                'reminderAt': null,
-                'reminderFired': false,
-                'sortOrder': 0,
-                'doneAt': null,
-                'createdAt': '2026-04-10T09:00:00.000Z',
-                'updatedAt': '2026-04-10T09:00:00.000Z',
-                'deletedAt': null,
-              },
-            ],
-          }),
-          200,
-        );
+        return _jsonResponse({
+          'syncCursor': '2026-04-10T09:00:00.000Z',
+          'appliedCount': 0,
+          'tasks': [
+            {
+              'id': 'cloud-1',
+              'title': 'مهمة خاصة بحساب أحمد',
+              'isDone': false,
+              'isStarred': false,
+              'dueDate': '2026-04-10',
+              'originDate': '2026-04-10',
+              'repeatRule': 'none',
+              'reminderAt': null,
+              'reminderFired': false,
+              'sortOrder': 0,
+              'doneAt': null,
+              'createdAt': '2026-04-10T09:00:00.000Z',
+              'updatedAt': '2026-04-10T09:00:00.000Z',
+              'deletedAt': null,
+            },
+          ],
+        });
       },
     );
     await controller.initialize();
@@ -210,6 +212,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField).at(0), 'ahmed');
     await tester.enterText(find.byType(TextField).at(1), 'secret123');
+    await tester.ensureVisible(find.byType(FilledButton));
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
 
@@ -400,6 +403,7 @@ void main() {
 
     expect(find.text('مكالمة العميل الساعة خمسة'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('حفظ'));
     await tester.tap(find.text('حفظ'));
     await tester.pumpAndSettle();
 

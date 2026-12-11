@@ -18,6 +18,7 @@ class HomeScreen extends StatelessWidget {
     final result = await showTaskEditorSheet(
       context,
       strings: controller.strings,
+      todayDate: controller.todayDate,
       onPrepareReminder: controller.prepareForReminders,
       voiceInput: controller.voiceInput,
       autoStartVoice: autoStartVoice,
@@ -38,6 +39,7 @@ class HomeScreen extends StatelessWidget {
       context,
       strings: controller.strings,
       initialTask: task,
+      todayDate: controller.todayDate,
       onPrepareReminder: controller.prepareForReminders,
       voiceInput: controller.voiceInput,
     );

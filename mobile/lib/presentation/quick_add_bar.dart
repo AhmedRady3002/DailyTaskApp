@@ -28,6 +28,7 @@ Future<TaskFormResult?> showTaskEditorSheet(
   BuildContext context, {
   required AppStrings strings,
   TaskItem? initialTask,
+  String? todayDate,
   VoidCallback? onPrepareReminder,
   VoiceInputService? voiceInput,
   bool autoStartVoice = false,
@@ -39,6 +40,7 @@ Future<TaskFormResult?> showTaskEditorSheet(
     builder: (ctx) => _TaskEditorSheet(
       strings: strings,
       initialTask: initialTask,
+      todayDate: todayDate,
       onPrepareReminder: onPrepareReminder,
       voiceInput: voiceInput,
       autoStartVoice: autoStartVoice,
@@ -50,6 +52,7 @@ class _TaskEditorSheet extends StatefulWidget {
   const _TaskEditorSheet({
     required this.strings,
     this.initialTask,
+    this.todayDate,
     this.onPrepareReminder,
     this.voiceInput,
     this.autoStartVoice = false,
@@ -57,6 +60,7 @@ class _TaskEditorSheet extends StatefulWidget {
 
   final AppStrings strings;
   final TaskItem? initialTask;
+  final String? todayDate;
   final VoidCallback? onPrepareReminder;
   final VoiceInputService? voiceInput;
   final bool autoStartVoice;
@@ -78,7 +82,8 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   String? _voiceError;
   String _baseTextBeforeVoice = '';
 
-  String get _todayStr => TaskDateMath.formatDate(DateTime.now());
+  String get _todayStr =>
+      widget.todayDate ?? TaskDateMath.formatDate(DateTime.now());
   String get _tomorrowStr => TaskDateMath.addDays(_todayStr, 1);
 
   @override
@@ -256,10 +261,11 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Row(
             children: [
               Text(
@@ -418,6 +424,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
             ],
           ),
         ],
+      ),
       ),
     );
   }

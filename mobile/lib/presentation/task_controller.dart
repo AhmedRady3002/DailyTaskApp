@@ -72,6 +72,7 @@ class TaskController extends ChangeNotifier {
   bool get canScheduleExactAlarms => _canScheduleExactAlarms;
   String get webNotificationPermission =>
       _notifications.webNotificationPermission;
+  String get todayDate => _useCases.todayDateStr();
 
   bool get hasCompletedTasks => _tasks.any((t) => t.isDone);
 
