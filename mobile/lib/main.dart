@@ -13,6 +13,7 @@ import 'data/remote_task_datasource.dart';
 import 'data/sync_task_repository.dart';
 import 'data/web_task_datasource.dart';
 import 'domain/task_use_cases.dart';
+import 'presentation/auth_screen.dart';
 import 'presentation/home_screen.dart';
 import 'presentation/task_controller.dart';
 
@@ -181,7 +182,13 @@ class DailyTasksApp extends StatelessWidget {
               ],
             );
           },
-          home: HomeScreen(controller: controller),
+          home: controller.isLoading
+              ? const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                )
+              : controller.isAuthenticated
+                  ? HomeScreen(controller: controller)
+                  : AuthScreen(controller: controller),
         );
       },
     );

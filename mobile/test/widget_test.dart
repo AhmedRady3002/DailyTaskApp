@@ -5,10 +5,13 @@ import 'package:daily_tasks_app/data/app_settings_store.dart';
 import 'package:daily_tasks_app/data/notification_service.dart';
 import 'package:daily_tasks_app/data/remote_task_datasource.dart';
 import 'package:daily_tasks_app/data/sync_task_repository.dart';
+import 'package:daily_tasks_app/data/voice_input_service.dart';
 import 'package:daily_tasks_app/data/web_task_datasource.dart';
 import 'package:daily_tasks_app/domain/task.dart';
 import 'package:daily_tasks_app/domain/task_use_cases.dart';
 import 'package:daily_tasks_app/main.dart';
+import 'package:daily_tasks_app/presentation/auth_screen.dart';
+import 'package:daily_tasks_app/presentation/home_screen.dart';
 import 'package:daily_tasks_app/presentation/task_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,9 +54,47 @@ class _NoopNotificationService extends NotificationService {
   Future<void> cancelAll() async {}
 }
 
+class _FakeVoiceInputService extends VoiceInputService {
+  _FakeVoiceInputService({this.spokenText = 'شراء مستلزمات البيت'});
+
+  final String spokenText;
+
+  @override
+  Future<bool> startListening({
+    required String preferredLangCode,
+    required VoiceResultCallback onResult,
+    VoiceErrorCallback? onError,
+    VoiceStatusCallback? onListeningChanged,
+  }) async {
+    onListeningChanged?.call(true);
+    onResult(spokenText, true);
+    onListeningChanged?.call(false);
+    return true;
+  }
+
+  @override
+  Future<void> stopListening() async {}
+
+  @override
+  Future<void> cancelListening() async {}
+}
+
+Map<String, Object> _mockAuthedPrefs({
+  String token = 'test-session-token',
+  String userId = 'user-1',
+  String username = 'ahmed',
+}) =>
+    {
+      'app_auth_token': token,
+      'app_auth_user_id': userId,
+      'app_auth_username': username,
+      'app_last_owner_user_id': userId,
+    };
+
 TaskController _buildController({
   required Future<http.Response> Function(http.Request request) onHttpRequest,
   DateTime Function()? nowProvider,
+  VoiceInputService? voiceInputService,
 }) {
   final store = WebTaskDatasource();
   final remote = RemoteTaskDatasource(client: MockClient(onHttpRequest));
@@ -68,6 +109,7 @@ TaskController _buildController({
     useCases: useCases,
     settingsStore: AppSettingsStore(),
     notificationService: _NoopNotificationService(),
+    voiceInputService: voiceInputService ?? _FakeVoiceInputService(),
   );
 }
 
@@ -75,7 +117,7 @@ void main() {
   testWidgets(
       'DailyTasksApp toggles and deletes task immediately in UI without switching tabs',
       (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
     final controller = _buildController(
       onHttpRequest: (_) async => http.Response(
         jsonEncode({
@@ -113,9 +155,127 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets(
+      'Unauthenticated app shows AuthScreen and signs in with private session',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    String? seenAuthHeader;
+
+    final controller = _buildController(
+      onHttpRequest: (request) async {
+        if (request.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({
+              'token': 'tok-ahmed',
+              'user': {'id': 'u-ahmed', 'username': 'ahmed'},
+            }),
+            200,
+          );
+        }
+        seenAuthHeader = request.headers['Authorization'];
+        return http.Response(
+          jsonEncode({
+            'syncCursor': '2026-04-10T09:00:00.000Z',
+            'appliedCount': 0,
+            'tasks': [
+              {
+                'id': 'cloud-1',
+                'title': 'مهمة خاصة بحساب أحمد',
+                'isDone': false,
+                'isStarred': false,
+                'dueDate': '2026-04-10',
+                'originDate': '2026-04-10',
+                'repeatRule': 'none',
+                'reminderAt': null,
+                'reminderFired': false,
+                'sortOrder': 0,
+                'doneAt': null,
+                'createdAt': '2026-04-10T09:00:00.000Z',
+                'updatedAt': '2026-04-10T09:00:00.000Z',
+                'deletedAt': null,
+              },
+            ],
+          }),
+          200,
+        );
+      },
+    );
+    await controller.initialize();
+
+    await tester.pumpWidget(DailyTasksApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+
+    await tester.enterText(find.byType(TextField).at(0), 'ahmed');
+    await tester.enterText(find.byType(TextField).at(1), 'secret123');
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.text('مهمة خاصة بحساب أحمد'), findsOneWidget);
+    expect(seenAuthHeader, 'Bearer tok-ahmed');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  test('logout clears local private tasks so switching users never leaks data',
+      () async {
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs(
+      token: 'tok-a',
+      userId: 'user-a',
+      username: 'usera',
+    ));
+
+    final controller = _buildController(
+      onHttpRequest: (request) async {
+        if (request.url.path == '/api/auth/logout') {
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        if (request.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({
+              'token': 'tok-b',
+              'user': {'id': 'user-b', 'username': 'userb'},
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'syncCursor': '2026-04-10T09:00:00.000Z',
+            'appliedCount': 0,
+            'tasks': [],
+          }),
+          200,
+        );
+      },
+    );
+
+    await controller.initialize();
+    await controller.addTask(title: 'مهمة سرية للمستخدم الأول');
+    expect(controller.tasks.length, 1);
+    expect(controller.pendingSyncCount, 1);
+
+    await controller.logout();
+    expect(controller.isAuthenticated, isFalse);
+    expect(controller.tasks, isEmpty);
+    expect(controller.pendingSyncCount, 0);
+
+    final ok = await controller.login(username: 'userb', password: 'password123');
+    expect(ok, isTrue);
+    expect(controller.currentUsername, 'userb');
+    expect(controller.tasks, isEmpty);
+    expect(controller.pendingSyncCount, 0);
+
+    controller.dispose();
+  });
+
   test('TaskController queues offline changes over HTTP failure and syncs on recovery',
       () async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
     var failNetwork = true;
     final pushedTitles = <String>[];
 
@@ -160,7 +320,7 @@ void main() {
 
   test('TaskController marks malformed sync payload as error rather than offline',
       () async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
     final controller = _buildController(
       onHttpRequest: (_) async => http.Response('not-valid-json', 200),
     );
@@ -175,7 +335,7 @@ void main() {
 
   test('TaskController queues follow-up sync when task is mutated during in-flight sync',
       () async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
     final firstSyncStarted = Completer<void>();
     final releaseFirstSync = Completer<void>();
     var requestCount = 0;
@@ -212,6 +372,41 @@ void main() {
     expect(pushedCounts.last, 1);
     expect(controller.pendingSyncCount, 0);
 
+    controller.dispose();
+  });
+
+  testWidgets('Voice task FAB dictates speech into task title and saves task',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(_mockAuthedPrefs());
+    final controller = _buildController(
+      onHttpRequest: (_) async => http.Response(
+        jsonEncode({
+          'syncCursor': '2026-04-10T09:00:00.000Z',
+          'appliedCount': 0,
+          'tasks': [],
+        }),
+        200,
+      ),
+      voiceInputService:
+          _FakeVoiceInputService(spokenText: 'مكالمة العميل الساعة خمسة'),
+    );
+    await controller.initialize();
+
+    await tester.pumpWidget(DailyTasksApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مكالمة العميل الساعة خمسة'), findsOneWidget);
+
+    await tester.tap(find.text('حفظ'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مكالمة العميل الساعة خمسة'), findsOneWidget);
+    expect(controller.tasks.length, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 }

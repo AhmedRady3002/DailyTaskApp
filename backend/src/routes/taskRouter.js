@@ -4,6 +4,7 @@ import {
   ValidationError,
 } from '../models/task.js';
 import {
+  validateAuthCredentialsBody,
   validateClearCompletedBody,
   validateCreateTaskBody,
   validateListTasksQuery,
@@ -21,23 +22,6 @@ const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Max-Age': '86400',
 });
-
-const textEncoder = new TextEncoder();
-
-/**
- * Constant-time UTF-8 comparison to mitigate timing side-channels on API_TOKEN.
- */
-function timingSafeEqualStrings(a, b) {
-  const aBytes = textEncoder.encode(a);
-  const bBytes = textEncoder.encode(b);
-  const maxLen = Math.max(aBytes.length, bBytes.length);
-  let diff = aBytes.length ^ bBytes.length;
-
-  for (let i = 0; i < maxLen; i++) {
-    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
-  }
-  return diff === 0;
-}
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -71,28 +55,25 @@ async function readRequiredJsonBody(request) {
   return parsed;
 }
 
-function enforceBearerAuth(request, env) {
-  const configuredToken = env?.API_TOKEN;
-  if (!configuredToken) return;
-
+function extractBearerToken(request) {
   const authHeader = request.headers.get('Authorization') || '';
   const prefix = 'Bearer ';
   if (!authHeader.startsWith(prefix)) {
     throw new UnauthorizedError('Missing Bearer token');
   }
-
-  const providedToken = authHeader.slice(prefix.length).trim();
-  if (!timingSafeEqualStrings(providedToken, String(configuredToken))) {
-    throw new UnauthorizedError('Invalid Bearer token');
+  const token = authHeader.slice(prefix.length).trim();
+  if (!token) {
+    throw new UnauthorizedError('Missing Bearer token');
   }
+  return token;
 }
 
 /**
  * Thin HTTP router for Cloudflare Workers.
- * Delegates all business rules to taskService.
+ * Authenticates requests via authService and scopes all task operations to the caller's userId.
  */
-export function createTaskRouter(taskService) {
-  return async function handleRequest(request, env = {}) {
+export function createTaskRouter(taskService, authService) {
+  return async function handleRequest(request) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -110,31 +91,51 @@ export function createTaskRouter(taskService) {
         });
       }
 
-      if (path.startsWith('/api/')) {
-        enforceBearerAuth(request, env);
+      if (method === 'POST' && path === '/api/auth/register') {
+        const creds = validateAuthCredentialsBody(await readRequiredJsonBody(request));
+        const result = await authService.register(creds);
+        return jsonResponse(result, 201);
+      }
+
+      if (method === 'POST' && path === '/api/auth/login') {
+        const creds = validateAuthCredentialsBody(await readRequiredJsonBody(request));
+        const result = await authService.login(creds);
+        return jsonResponse(result);
+      }
+
+      const auth = await authService.authenticateToken(extractBearerToken(request));
+      const userId = auth.user.id;
+
+      if (method === 'GET' && path === '/api/auth/me') {
+        return jsonResponse({ user: auth.user });
+      }
+
+      if (method === 'POST' && path === '/api/auth/logout') {
+        const result = await authService.logout(auth.tokenHash);
+        return jsonResponse(result);
       }
 
       if (method === 'GET' && path === '/api/tasks') {
         const query = validateListTasksQuery(url.searchParams);
-        const result = await taskService.getTasks(query);
+        const result = await taskService.getTasks(userId, query);
         return jsonResponse(result);
       }
 
       if (method === 'GET' && path === '/api/tasks/sync') {
         const query = validatePullSyncQuery(url.searchParams);
-        const result = await taskService.pullSync(query);
+        const result = await taskService.pullSync(userId, query);
         return jsonResponse(result);
       }
 
       if (method === 'POST' && path === '/api/tasks') {
         const body = validateCreateTaskBody(await readRequiredJsonBody(request));
-        const task = await taskService.createTask(body);
+        const task = await taskService.createTask(userId, body);
         return jsonResponse({ task }, 201);
       }
 
       if (method === 'POST' && path === '/api/tasks/reorder') {
         const { ids } = validateReorderBody(await readRequiredJsonBody(request));
-        const result = await taskService.reorderTasks(ids);
+        const result = await taskService.reorderTasks(userId, ids);
         return jsonResponse(result);
       }
 
@@ -142,13 +143,13 @@ export function createTaskRouter(taskService) {
         const query = validateClearCompletedBody(
           await readOptionalJsonBody(request)
         );
-        const result = await taskService.clearCompleted(query);
+        const result = await taskService.clearCompleted(userId, query);
         return jsonResponse(result);
       }
 
       if (method === 'POST' && path === '/api/tasks/sync') {
         const body = validatePushSyncBody(await readRequiredJsonBody(request));
-        const result = await taskService.pushAndPullSync(body);
+        const result = await taskService.pushAndPullSync(userId, body);
         return jsonResponse(result);
       }
 
@@ -156,14 +157,14 @@ export function createTaskRouter(taskService) {
       if (method === 'POST' && toggleMatch) {
         const id = validateTaskIdParam(toggleMatch[1]);
         const body = validateToggleBody(await readOptionalJsonBody(request));
-        const result = await taskService.toggleTask(id, body);
+        const result = await taskService.toggleTask(userId, id, body);
         return jsonResponse(result);
       }
 
       const restoreMatch = /^\/api\/tasks\/([^/]+)\/restore$/.exec(path);
       if (method === 'POST' && restoreMatch) {
         const id = validateTaskIdParam(restoreMatch[1]);
-        const task = await taskService.restoreTask(id);
+        const task = await taskService.restoreTask(userId, id);
         return jsonResponse({ task });
       }
 
@@ -173,12 +174,12 @@ export function createTaskRouter(taskService) {
 
         if (method === 'PATCH') {
           const patch = validatePatchTaskBody(await readRequiredJsonBody(request));
-          const task = await taskService.updateTask(id, patch);
+          const task = await taskService.updateTask(userId, id, patch);
           return jsonResponse({ task });
         }
 
         if (method === 'DELETE') {
-          const result = await taskService.deleteTask(id);
+          const result = await taskService.deleteTask(userId, id);
           return jsonResponse(result);
         }
       }

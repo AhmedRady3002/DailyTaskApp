@@ -91,4 +91,65 @@ class AppStrings {
 
   String get notifDone => isArabic ? 'تم' : 'Done';
   String get notifSnooze => isArabic ? 'تأجيل ١٠ د' : 'Snooze 10m';
+
+  String get accountTitle => isArabic ? 'الحساب والخصوصية' : 'Account & Privacy';
+  String get loginTab => isArabic ? 'تسجيل الدخول' : 'Sign In';
+  String get registerTab => isArabic ? 'حساب جديد' : 'Create Account';
+  String get authSubtitle => isArabic
+      ? 'مهامك محفوظة في حسابك الخاص ولا يراها أي شخص آخر'
+      : 'Your tasks stay private in your personal account';
+  String get usernameLabel => isArabic ? 'اسم المستخدم' : 'Username';
+  String get usernameHint =>
+      isArabic ? 'مثال: ahmed_1' : 'e.g. ahmed_1';
+  String get passwordLabel => isArabic ? 'كلمة المرور' : 'Password';
+  String get confirmPasswordLabel =>
+      isArabic ? 'تأكيد كلمة المرور' : 'Confirm password';
+  String get loginButton => isArabic ? 'دخول' : 'Sign In';
+  String get registerButton => isArabic ? 'إنشاء الحساب' : 'Create Account';
+  String get logoutButton => isArabic ? 'تسجيل الخروج' : 'Sign Out';
+  String get signedInAs => isArabic ? 'مسجّل باسم' : 'Signed in as';
+  String get logoutConfirmTitle =>
+      isArabic ? 'تسجيل الخروج' : 'Sign out of your account?';
+  String get logoutConfirmBody => isArabic
+      ? 'سيتم مسح المهام المخزنة على هذا الجهاز لحماية خصوصيتك. المهام المتزامنة محفوظة في حسابك.'
+      : 'Local cached tasks on this device will be cleared for privacy. Synced tasks remain safe in your account.';
+  String get logoutPendingWarning => isArabic
+      ? 'تنبيه: لديك تعديلات محلية لم تُرفع بعد إلى السحابة وستُفقد عند الخروج.'
+      : 'Warning: you have unsynced local changes that will be lost if you sign out now.';
+  String get usernameValidationError => isArabic
+      ? 'اسم المستخدم يجب أن يكون بين ٣ و٣٢ حرفاً بدون مسافات'
+      : 'Username must be 3–32 characters with no spaces';
+  String get passwordValidationError => isArabic
+      ? 'كلمة المرور يجب أن تكون ٦ أحرف على الأقل'
+      : 'Password must be at least 6 characters';
+  String get passwordMismatchError => isArabic
+      ? 'كلمتا المرور غير متطابقتين'
+      : 'Passwords do not match';
+  String get usernameTakenError => isArabic
+      ? 'اسم المستخدم مستخدم بالفعل — اختر اسماً آخر'
+      : 'This username is already taken';
+  String get invalidCredentialsError => isArabic
+      ? 'اسم المستخدم أو كلمة المرور غير صحيحة'
+      : 'Incorrect username or password';
+  String get authNetworkError => isArabic
+      ? 'تعذّر الاتصال بالخادم — تحقق من الإنترنت وحاول مجدداً'
+      : 'Could not reach the server — check your connection and try again';
+  String get authGenericError => isArabic
+      ? 'تعذّر إتمام العملية، حاول مرة أخرى'
+      : 'Something went wrong, please try again';
+  String get sessionExpiredError => isArabic
+      ? 'انتهت صلاحية الجلسة — سجّل الدخول مجدداً'
+      : 'Session expired — please sign in again';
+
+  String get voiceTaskTooltip =>
+      isArabic ? 'إضافة مهمة بالصوت' : 'Voice task';
+  String get voiceListening =>
+      isArabic ? 'جاري الاستماع... تكلّم الآن' : 'Listening... speak now';
+  String get voiceStop => isArabic ? 'إيقاف' : 'Stop';
+  String get voiceUnavailable => isArabic
+      ? 'تعذّر استخدام الميكروفون — تأكد من منح صلاحية الصوت'
+      : 'Microphone unavailable — check audio permission';
+  String get voiceNoSpeech => isArabic
+      ? 'لم يتم التقاط صوت واضح — حاول مجدداً'
+      : 'No clear speech detected — try again';
 }

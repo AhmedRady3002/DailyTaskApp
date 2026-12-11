@@ -339,4 +339,13 @@ class WebTaskDatasource implements LocalTaskStore {
       await prefs.setString(_kLastSyncKey, serverTime);
     });
   }
+
+  @override
+  Future<void> clearAllData() {
+    return _synchronized(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kRecordsKey);
+      await prefs.remove(_kLastSyncKey);
+    });
+  }
 }

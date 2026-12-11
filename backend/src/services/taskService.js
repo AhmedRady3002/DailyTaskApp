@@ -10,8 +10,7 @@ import {
 } from '../models/task.js';
 
 /**
- * Business logic layer for DailyTasks.
- * Contains zero HTTP Request/Response objects and zero raw SQL.
+ * Business logic layer for DailyTasks scoped per authenticated userId.
  */
 export function createTaskService({
   repository,
@@ -35,14 +34,14 @@ export function createTaskService({
   }
 
   return {
-    async getTasks({ scope = TASK_SCOPES.TODAY, date } = {}) {
+    async getTasks(userId, { scope = TASK_SCOPES.TODAY, date } = {}) {
       const todayDate = date || currentDateStr();
 
       if (scope === TASK_SCOPES.TODAY) {
-        const { rolledOverCount, rows } = await repository.rolloverAndListToday({
-          todayDate,
-          nowIso: currentIso(),
-        });
+        const { rolledOverCount, rows } = await repository.rolloverAndListToday(
+          userId,
+          { todayDate, nowIso: currentIso() }
+        );
         return {
           scope,
           date: todayDate,
@@ -52,7 +51,7 @@ export function createTaskService({
       }
 
       if (scope === TASK_SCOPES.UPCOMING) {
-        const rows = await repository.listUpcoming(todayDate);
+        const rows = await repository.listUpcoming(userId, todayDate);
         return {
           scope,
           date: todayDate,
@@ -65,7 +64,7 @@ export function createTaskService({
         if (!date) {
           throw new ValidationError('Query parameter "date" is required when scope=date');
         }
-        const rows = await repository.listByDate(date);
+        const rows = await repository.listByDate(userId, date);
         return {
           scope,
           date,
@@ -77,7 +76,7 @@ export function createTaskService({
       throw new ValidationError(`Unsupported scope: ${scope}`);
     },
 
-    async createTask(input) {
+    async createTask(userId, input) {
       const now = currentIso();
       const todayDate = input.todayDate || currentDateStr();
       const dueDate = input.dueDate || todayDate;
@@ -100,12 +99,12 @@ export function createTaskService({
         deletedAt: null,
       };
 
-      const inserted = await repository.insertTask(taskRecord);
+      const inserted = await repository.insertTask(userId, taskRecord);
       return mapRowToTask(inserted);
     },
 
-    async updateTask(id, patch) {
-      const existing = await repository.getById(id);
+    async updateTask(userId, id, patch) {
+      const existing = await repository.getById(userId, id);
       if (!existing) {
         throw new NotFoundError(`Task "${id}" not found`);
       }
@@ -123,6 +122,7 @@ export function createTaskService({
       }
 
       const updated = await repository.updateTaskFields(
+        userId,
         id,
         normalizedPatch,
         currentIso()
@@ -133,8 +133,8 @@ export function createTaskService({
       return mapRowToTask(updated);
     },
 
-    async toggleTask(id, { todayDate } = {}) {
-      const existing = await repository.getById(id);
+    async toggleTask(userId, id, { todayDate } = {}) {
+      const existing = await repository.getById(userId, id);
       if (!existing) {
         throw new NotFoundError(`Task "${id}" not found`);
       }
@@ -175,7 +175,7 @@ export function createTaskService({
         };
 
         const { updatedChanges, currentRow, nextRow } =
-          await repository.completeRecurringAndSpawnNext({
+          await repository.completeRecurringAndSpawnNext(userId, {
             currentId: id,
             doneAt: now,
             nowIso: now,
@@ -186,15 +186,13 @@ export function createTaskService({
           throw new NotFoundError(`Task "${id}" not found`);
         }
 
-        // If a concurrent request already completed this occurrence, updatedChanges is 0
-        // and INSERT ... WHERE changes() = 1 safely skipped spawning a duplicate.
         return {
           task: mapRowToTask(currentRow),
           spawnedTask: updatedChanges === 1 && nextRow ? mapRowToTask(nextRow) : null,
         };
       }
 
-      const { row } = await repository.toggleTaskDone(id, {
+      const { row } = await repository.toggleTaskDone(userId, id, {
         expectedIsDone: existingIsDone,
         isDone: nextIsDone,
         doneAt: nextIsDone ? now : null,
@@ -211,39 +209,43 @@ export function createTaskService({
       };
     },
 
-    async deleteTask(id) {
+    async deleteTask(userId, id) {
       const now = currentIso();
-      const changes = await repository.softDelete(id, now);
+      const changes = await repository.softDelete(userId, id, now);
       if (changes === 0) {
         throw new NotFoundError(`Task "${id}" not found`);
       }
       return { id, deletedAt: now };
     },
 
-    async restoreTask(id) {
-      const restored = await repository.restore(id, currentIso());
+    async restoreTask(userId, id) {
+      const restored = await repository.restore(userId, id, currentIso());
       if (!restored) {
         throw new NotFoundError(`Deleted task "${id}" not found`);
       }
       return mapRowToTask(restored);
     },
 
-    async reorderTasks(orderedIds) {
-      const updatedCount = await repository.reorderTasks(orderedIds, currentIso());
+    async reorderTasks(userId, orderedIds) {
+      const updatedCount = await repository.reorderTasks(
+        userId,
+        orderedIds,
+        currentIso()
+      );
       return { updatedCount };
     },
 
-    async clearCompleted({ dueDate } = {}) {
-      const clearedCount = await repository.clearCompleted({
+    async clearCompleted(userId, { dueDate } = {}) {
+      const clearedCount = await repository.clearCompleted(userId, {
         dueDate: dueDate ?? null,
         nowIso: currentIso(),
       });
       return { clearedCount };
     },
 
-    async pullSync({ since = '', limit = 500 } = {}) {
+    async pullSync(userId, { since = '', limit = 500 } = {}) {
       const now = currentIso();
-      const rows = await repository.listChangesSince(since, limit);
+      const rows = await repository.listChangesSince(userId, since, limit);
       return {
         serverTime: now,
         syncCursor: resolveSyncCursor(rows, limit, now),
@@ -251,7 +253,7 @@ export function createTaskService({
       };
     },
 
-    async pushAndPullSync({ since = '', changes = [], limit = 500 } = {}) {
+    async pushAndPullSync(userId, { since = '', changes = [], limit = 500 } = {}) {
       const now = currentIso();
       const normalized = changes.map((item) => ({
         id: item.id,
@@ -270,7 +272,7 @@ export function createTaskService({
         deletedAt: item.deletedAt ?? null,
       }));
 
-      const { appliedCount, rows } = await repository.applySyncBatch({
+      const { appliedCount, rows } = await repository.applySyncBatch(userId, {
         changes: normalized,
         sinceCursor: since,
         serverNowIso: now,

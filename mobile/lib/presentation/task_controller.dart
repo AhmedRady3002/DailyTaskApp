@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../data/app_settings_store.dart';
 import '../data/notification_service.dart';
+import '../data/remote_task_datasource.dart';
+import '../data/voice_input_service.dart';
 import '../domain/task.dart';
+import '../domain/task_repository.dart';
 import '../domain/task_use_cases.dart';
 import 'l10n.dart';
 import 'sync_coordinator.dart';
@@ -16,16 +19,20 @@ class TaskController extends ChangeNotifier {
     required TaskUseCases useCases,
     required AppSettingsStore settingsStore,
     required NotificationService notificationService,
+    VoiceInputService? voiceInputService,
     ReminderBannerCallback? onReminderBanner,
   })  : _useCases = useCases,
         _settingsStore = settingsStore,
         _notifications = notificationService,
+        _voiceInput = voiceInputService ?? VoiceInputService(),
         _onReminderBanner = onReminderBanner {
     _sync = SyncCoordinator(
       useCases: _useCases,
       baseUrlProvider: () => _settings.syncBaseUrl,
+      authTokenProvider: () => _settings.authSession?.token,
       stringsProvider: () => strings,
       onRemoteDataPulled: reloadTasks,
+      onUnauthorized: _handleSessionExpired,
       onStateChanged: _safeNotify,
     );
   }
@@ -33,13 +40,18 @@ class TaskController extends ChangeNotifier {
   final TaskUseCases _useCases;
   final AppSettingsStore _settingsStore;
   final NotificationService _notifications;
+  final VoiceInputService _voiceInput;
   final ReminderBannerCallback? _onReminderBanner;
   late final SyncCoordinator _sync;
+
+  VoiceInputService get voiceInput => _voiceInput;
 
   AppSettings _settings = const AppSettings();
   TaskScope _scope = TaskScope.today;
   List<TaskItem> _tasks = const [];
   bool _isLoading = true;
+  bool _isAuthBusy = false;
+  String? _authErrorMessage;
   bool _canScheduleExactAlarms = true;
   bool _disposed = false;
 
@@ -48,6 +60,10 @@ class TaskController extends ChangeNotifier {
   TaskScope get scope => _scope;
   List<TaskItem> get tasks => _tasks;
   bool get isLoading => _isLoading;
+  bool get isAuthenticated => _settings.isAuthenticated;
+  String? get currentUsername => _settings.authSession?.username;
+  bool get isAuthBusy => _isAuthBusy;
+  String? get authErrorMessage => _authErrorMessage;
   bool get isSyncing => _sync.isSyncing;
   SyncState get syncState => _sync.state;
   int get pendingSyncCount => _sync.pendingCount;
@@ -95,21 +111,148 @@ class TaskController extends ChangeNotifier {
     );
     _canScheduleExactAlarms = await _notifications.hasExactAlarmPermission();
 
-    await reloadTasks();
-    _isLoading = false;
-    _safeNotify();
-
-    await _sync.start();
+    if (isAuthenticated) {
+      await reloadTasks();
+      _isLoading = false;
+      _safeNotify();
+      await _sync.start();
+    } else {
+      _tasks = const [];
+      _isLoading = false;
+      _safeNotify();
+    }
   }
 
   Future<void> onAppResumed() async {
-    if (_disposed) return;
+    if (_disposed || !isAuthenticated) return;
     _canScheduleExactAlarms = await _notifications.hasExactAlarmPermission();
     await reloadTasks();
     await _sync.syncNow();
   }
 
+  void clearAuthError() {
+    if (_authErrorMessage != null) {
+      _authErrorMessage = null;
+      _safeNotify();
+    }
+  }
+
+  Future<bool> login({
+    required String username,
+    required String password,
+  }) {
+    return _authenticate(
+      () => _useCases.loginAccount(
+        baseUrl: _settings.syncBaseUrl,
+        username: username.trim(),
+        password: password,
+      ),
+    );
+  }
+
+  Future<bool> register({
+    required String username,
+    required String password,
+  }) {
+    return _authenticate(
+      () => _useCases.registerAccount(
+        baseUrl: _settings.syncBaseUrl,
+        username: username.trim(),
+        password: password,
+      ),
+    );
+  }
+
+  Future<bool> _authenticate(Future<AuthSession> Function() request) async {
+    if (_disposed || _isAuthBusy) return false;
+    _isAuthBusy = true;
+    _authErrorMessage = null;
+    _safeNotify();
+
+    try {
+      final session = await request();
+      if (_disposed) return false;
+
+      if (_settings.lastOwnerUserId != session.userId) {
+        await _notifications.cancelAll();
+        await _useCases.clearAllLocalData();
+      }
+
+      _settings = _settings.copyWith(
+        authSession: session,
+        lastOwnerUserId: session.userId,
+      );
+      await _settingsStore.save(_settings);
+
+      await reloadTasks();
+      _isAuthBusy = false;
+      _safeNotify();
+      await _sync.start();
+      return true;
+    } on RemoteNetworkException {
+      _authErrorMessage = strings.authNetworkError;
+    } on RemoteSyncException catch (err) {
+      if (err.code == 'USERNAME_TAKEN') {
+        _authErrorMessage = strings.usernameTakenError;
+      } else if (err.statusCode == 401) {
+        _authErrorMessage = strings.invalidCredentialsError;
+      } else if (err.code == 'VALIDATION_ERROR') {
+        _authErrorMessage = err.message;
+      } else {
+        _authErrorMessage = strings.authGenericError;
+      }
+    } on FormatException catch (err) {
+      debugPrint('Malformed auth response: $err');
+      _authErrorMessage = strings.authGenericError;
+    }
+
+    _isAuthBusy = false;
+    _safeNotify();
+    return false;
+  }
+
+  Future<void> logout() async {
+    if (_disposed) return;
+    final token = _settings.authSession?.token;
+    _sync.stop();
+
+    if (token != null && token.isNotEmpty) {
+      try {
+        await _useCases.logoutAccount(
+          baseUrl: _settings.syncBaseUrl,
+          authToken: token,
+        );
+      } on RemoteNetworkException catch (err) {
+        debugPrint('Offline during logout: $err');
+      } on RemoteSyncException catch (err) {
+        debugPrint('Remote logout skipped: $err');
+      }
+    }
+
+    await _notifications.cancelAll();
+    await _useCases.clearAllLocalData();
+
+    _settings = _settings.copyWith(
+      clearAuthSession: true,
+      clearLastOwnerUserId: true,
+    );
+    await _settingsStore.save(_settings);
+    _tasks = const [];
+    _authErrorMessage = null;
+    _safeNotify();
+  }
+
+  Future<void> _handleSessionExpired() async {
+    if (_disposed || !isAuthenticated) return;
+    _sync.stop();
+    _settings = _settings.copyWith(clearAuthSession: true);
+    await _settingsStore.save(_settings);
+    _authErrorMessage = strings.sessionExpiredError;
+    _safeNotify();
+  }
+
   Future<void> _markReminderFired(String taskId) async {
+    if (!isAuthenticated) return;
     final task = await _useCases.getTaskById(taskId);
     if (task == null || task.reminderFired) return;
 
@@ -123,6 +266,7 @@ class TaskController extends ChangeNotifier {
     String taskId,
     String? actionId,
   ) async {
+    if (!isAuthenticated) return;
     final task = await _useCases.getTaskById(taskId);
     if (task == null) return;
 
@@ -149,6 +293,12 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> reloadTasks() async {
+    if (!isAuthenticated) {
+      _tasks = const [];
+      _isLoading = false;
+      _safeNotify();
+      return;
+    }
     _tasks = await _useCases.loadTasks(_scope);
     if (_disposed) return;
     await _sync.refreshPendingCount();
@@ -346,7 +496,7 @@ class TaskController extends ChangeNotifier {
   }
 
   Future<void> _scheduleSingleReminder(TaskItem task) async {
-    if (_disposed || !_settings.remindersEnabled) return;
+    if (_disposed || !_settings.remindersEnabled || !isAuthenticated) return;
     await _notifications.scheduleTaskReminder(task, _reminderContent);
   }
 

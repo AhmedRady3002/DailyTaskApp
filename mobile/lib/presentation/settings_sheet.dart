@@ -20,6 +20,38 @@ class _SettingsSheet extends StatelessWidget {
 
   final TaskController controller;
 
+  Future<void> _confirmLogout(BuildContext context) async {
+    final s = controller.strings;
+    final hasPending = controller.pendingSyncCount > 0;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(s.logoutConfirmTitle),
+        content: Text(
+          hasPending
+              ? '${s.logoutConfirmBody}\n\n${s.logoutPendingWarning}'
+              : s.logoutConfirmBody,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(s.logoutButton),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      if (context.mounted) {
+        Navigator.of(context).pop();
+      }
+      await controller.logout();
+    }
+  }
+
   String _formatSyncStatus(TaskController controller) {
     final s = controller.strings;
     final baseStatus = switch (controller.syncState) {
@@ -185,6 +217,35 @@ class _SettingsSheet extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (controller.currentUsername != null) ...[
+                  const Divider(height: 24),
+                  Row(
+                    children: [
+                      const Icon(Icons.person_outline, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.signedInAs,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                            Text(
+                              controller.currentUsername!,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _confirmLogout(context),
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: Text(strings.logoutButton),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

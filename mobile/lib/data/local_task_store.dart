@@ -50,4 +50,6 @@ abstract class LocalTaskStore {
     required List<TaskItem> pulledTasks,
     required String serverTime,
   });
+
+  Future<void> clearAllData();
 }

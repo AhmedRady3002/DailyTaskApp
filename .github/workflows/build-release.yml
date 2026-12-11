@@ -176,6 +176,7 @@ jobs:
         working-directory: backend
         run: |
           npm ci
+          npx wrangler d1 migrations apply daily-tasks-db --remote
           npx wrangler deploy
       - name: Deploy Download Portal & Web App to Cloudflare Pages
         if: steps.check_secrets.outputs.ready == 'true'

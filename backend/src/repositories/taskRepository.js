@@ -1,6 +1,6 @@
 /**
  * Explicit column projections for active list views and delta sync queries.
- * Avoids SELECT * and aligns with composite indexes in 0001_init.sql.
+ * Avoids SELECT * and aligns with composite indexes in 0002_users_and_isolation.sql.
  */
 export const ACTIVE_TASK_COLUMNS = [
   'id',
@@ -23,50 +23,55 @@ export const SYNC_TASK_COLUMNS = `${ACTIVE_TASK_COLUMNS}, server_updated_at, del
 const SQL = {
   ROLLOVER_OVERDUE: `
     UPDATE tasks
-    SET due_date = ?1,
+    SET due_date = ?2,
         reminder_at = NULL,
         reminder_fired = 0,
-        updated_at = ?2,
-        server_updated_at = ?2
-    WHERE deleted_at IS NULL
+        updated_at = ?3,
+        server_updated_at = ?3
+    WHERE user_id = ?1
+      AND deleted_at IS NULL
       AND is_done = 0
-      AND due_date < ?1
+      AND due_date < ?2
   `,
   LIST_BY_DATE: `
     SELECT ${ACTIVE_TASK_COLUMNS}
     FROM tasks
-    WHERE deleted_at IS NULL
-      AND due_date = ?1
+    WHERE user_id = ?1
+      AND deleted_at IS NULL
+      AND due_date = ?2
     ORDER BY is_done ASC, is_starred DESC, sort_order ASC, created_at ASC
   `,
   LIST_UPCOMING: `
     SELECT ${ACTIVE_TASK_COLUMNS}
     FROM tasks
-    WHERE deleted_at IS NULL
-      AND due_date > ?1
+    WHERE user_id = ?1
+      AND deleted_at IS NULL
+      AND due_date > ?2
     ORDER BY due_date ASC, is_done ASC, is_starred DESC, sort_order ASC, created_at ASC
   `,
   GET_ACTIVE_BY_ID: `
     SELECT ${SYNC_TASK_COLUMNS}
     FROM tasks
-    WHERE id = ?1
+    WHERE user_id = ?1
+      AND id = ?2
       AND deleted_at IS NULL
   `,
   GET_ANY_BY_ID: `
     SELECT ${SYNC_TASK_COLUMNS}
     FROM tasks
-    WHERE id = ?1
+    WHERE user_id = ?1
+      AND id = ?2
   `,
   INSERT_TASK: `
     INSERT INTO tasks (
-      id, title, is_done, is_starred, due_date, origin_date,
+      user_id, id, title, is_done, is_starred, due_date, origin_date,
       repeat_rule, reminder_at, reminder_fired, sort_order,
       done_at, created_at, updated_at, server_updated_at, deleted_at
     ) VALUES (
-      ?1, ?2, ?3, ?4, ?5, ?6,
-      ?7, ?8, ?9,
-      COALESCE(?10, COALESCE((SELECT MAX(sort_order) FROM tasks WHERE deleted_at IS NULL AND due_date = ?5), -1) + 1),
-      ?11, ?12, ?13, ?14, ?15
+      ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+      ?8, ?9, ?10,
+      COALESCE(?11, COALESCE((SELECT MAX(sort_order) FROM tasks WHERE user_id = ?1 AND deleted_at IS NULL AND due_date = ?6), -1) + 1),
+      ?12, ?13, ?14, ?15, ?16
     )
   `,
   TOGGLE_DONE_GUARDED: `
@@ -75,9 +80,10 @@ const SQL = {
         done_at = ?2,
         updated_at = ?3,
         server_updated_at = ?3
-    WHERE id = ?4
+    WHERE user_id = ?4
+      AND id = ?5
       AND deleted_at IS NULL
-      AND is_done = ?5
+      AND is_done = ?6
   `,
   MARK_DONE_IF_OPEN: `
     UPDATE tasks
@@ -85,21 +91,22 @@ const SQL = {
         done_at = ?1,
         updated_at = ?2,
         server_updated_at = ?2
-    WHERE id = ?3
+    WHERE user_id = ?3
+      AND id = ?4
       AND deleted_at IS NULL
       AND is_done = 0
   `,
   INSERT_NEXT_IF_PREV_CHANGED: `
     INSERT INTO tasks (
-      id, title, is_done, is_starred, due_date, origin_date,
+      user_id, id, title, is_done, is_starred, due_date, origin_date,
       repeat_rule, reminder_at, reminder_fired, sort_order,
       done_at, created_at, updated_at, server_updated_at, deleted_at
     )
     SELECT
-      ?1, ?2, ?3, ?4, ?5, ?6,
-      ?7, ?8, ?9,
-      COALESCE(?10, COALESCE((SELECT MAX(sort_order) FROM tasks WHERE deleted_at IS NULL AND due_date = ?5), -1) + 1),
-      ?11, ?12, ?13, ?14, ?15
+      ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+      ?8, ?9, ?10,
+      COALESCE(?11, COALESCE((SELECT MAX(sort_order) FROM tasks WHERE user_id = ?1 AND deleted_at IS NULL AND due_date = ?6), -1) + 1),
+      ?12, ?13, ?14, ?15, ?16
     WHERE changes() = 1
   `,
   SOFT_DELETE: `
@@ -107,7 +114,8 @@ const SQL = {
     SET deleted_at = ?1,
         updated_at = ?1,
         server_updated_at = ?1
-    WHERE id = ?2
+    WHERE user_id = ?2
+      AND id = ?3
       AND deleted_at IS NULL
   `,
   RESTORE: `
@@ -115,7 +123,8 @@ const SQL = {
     SET deleted_at = NULL,
         updated_at = ?1,
         server_updated_at = ?1
-    WHERE id = ?2
+    WHERE user_id = ?2
+      AND id = ?3
       AND deleted_at IS NOT NULL
   `,
   CLEAR_COMPLETED_FOR_DATE: `
@@ -123,8 +132,9 @@ const SQL = {
     SET deleted_at = ?1,
         updated_at = ?1,
         server_updated_at = ?1
-    WHERE deleted_at IS NULL
-      AND due_date = ?2
+    WHERE user_id = ?2
+      AND deleted_at IS NULL
+      AND due_date = ?3
       AND is_done = 1
   `,
   CLEAR_ALL_COMPLETED: `
@@ -132,7 +142,8 @@ const SQL = {
     SET deleted_at = ?1,
         updated_at = ?1,
         server_updated_at = ?1
-    WHERE deleted_at IS NULL
+    WHERE user_id = ?2
+      AND deleted_at IS NULL
       AND is_done = 1
   `,
   REORDER_ONE: `
@@ -140,27 +151,29 @@ const SQL = {
     SET sort_order = ?1,
         updated_at = ?2,
         server_updated_at = ?2
-    WHERE id = ?3
+    WHERE user_id = ?3
+      AND id = ?4
       AND deleted_at IS NULL
   `,
   LIST_CHANGES_SINCE: `
     SELECT ${SYNC_TASK_COLUMNS}
     FROM tasks
-    WHERE (server_updated_at, id) > (?1, ?2)
+    WHERE user_id = ?1
+      AND (server_updated_at, id) > (?2, ?3)
     ORDER BY server_updated_at ASC, id ASC
-    LIMIT ?3
+    LIMIT ?4
   `,
   UPSERT_SYNC_LWW: `
     INSERT INTO tasks (
-      id, title, is_done, is_starred, due_date, origin_date,
+      user_id, id, title, is_done, is_starred, due_date, origin_date,
       repeat_rule, reminder_at, reminder_fired, sort_order,
       done_at, created_at, updated_at, server_updated_at, deleted_at
     ) VALUES (
-      ?1, ?2, ?3, ?4, ?5, ?6,
-      ?7, ?8, ?9, ?10,
-      ?11, ?12, ?13, ?14, ?15
+      ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+      ?8, ?9, ?10, ?11,
+      ?12, ?13, ?14, ?15, ?16
     )
-    ON CONFLICT(id) DO UPDATE SET
+    ON CONFLICT(user_id, id) DO UPDATE SET
       title = excluded.title,
       is_done = excluded.is_done,
       is_starred = excluded.is_starred,
@@ -200,8 +213,9 @@ function parseSinceCursor(sinceCursor) {
   };
 }
 
-function bindTaskInsert(stmt, task, serverUpdatedAt) {
+function bindTaskInsert(stmt, userId, task, serverUpdatedAt) {
   return stmt.bind(
+    userId,
     task.id,
     task.title,
     task.isDone ? 1 : 0,
@@ -221,19 +235,15 @@ function bindTaskInsert(stmt, task, serverUpdatedAt) {
 }
 
 /**
- * Pure SQL repository over Cloudflare D1.
- * Contains zero HTTP concepts and zero business rules.
+ * Pure SQL repository over Cloudflare D1 scoped strictly by userId.
  */
 export function createTaskRepository(db) {
   return {
     SQL,
 
-    /**
-     * Atomically rolls over incomplete overdue tasks to todayDate and lists today's tasks.
-     */
-    async rolloverAndListToday({ todayDate, nowIso }) {
-      const rolloverStmt = db.prepare(SQL.ROLLOVER_OVERDUE).bind(todayDate, nowIso);
-      const listStmt = db.prepare(SQL.LIST_BY_DATE).bind(todayDate);
+    async rolloverAndListToday(userId, { todayDate, nowIso }) {
+      const rolloverStmt = db.prepare(SQL.ROLLOVER_OVERDUE).bind(userId, todayDate, nowIso);
+      const listStmt = db.prepare(SQL.LIST_BY_DATE).bind(userId, todayDate);
 
       const [rolloverResult, listResult] = await db.batch([rolloverStmt, listStmt]);
       return {
@@ -242,33 +252,34 @@ export function createTaskRepository(db) {
       };
     },
 
-    async listByDate(dueDate) {
-      const result = await db.prepare(SQL.LIST_BY_DATE).bind(dueDate).all();
+    async listByDate(userId, dueDate) {
+      const result = await db.prepare(SQL.LIST_BY_DATE).bind(userId, dueDate).all();
       return result?.results ?? [];
     },
 
-    async listUpcoming(afterDate) {
-      const result = await db.prepare(SQL.LIST_UPCOMING).bind(afterDate).all();
+    async listUpcoming(userId, afterDate) {
+      const result = await db.prepare(SQL.LIST_UPCOMING).bind(userId, afterDate).all();
       return result?.results ?? [];
     },
 
-    async getById(id, { includeDeleted = false } = {}) {
+    async getById(userId, id, { includeDeleted = false } = {}) {
       const query = includeDeleted ? SQL.GET_ANY_BY_ID : SQL.GET_ACTIVE_BY_ID;
-      return db.prepare(query).bind(id).first();
+      return db.prepare(query).bind(userId, id).first();
     },
 
-    async insertTask(task) {
+    async insertTask(userId, task) {
       const insertStmt = bindTaskInsert(
         db.prepare(SQL.INSERT_TASK),
+        userId,
         task,
         task.serverUpdatedAt || task.updatedAt
       );
-      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(task.id);
+      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, task.id);
       const [, fetchResult] = await db.batch([insertStmt, fetchStmt]);
       return fetchResult?.results?.[0] ?? null;
     },
 
-    async updateTaskFields(id, fields, nowIso) {
+    async updateTaskFields(userId, id, fields, nowIso) {
       const setClauses = [];
       const values = [];
 
@@ -283,21 +294,22 @@ export function createTaskRepository(db) {
       }
 
       if (setClauses.length === 0) {
-        return this.getById(id);
+        return this.getById(userId, id);
       }
 
       setClauses.push('updated_at = ?', 'server_updated_at = ?');
-      values.push(nowIso, nowIso, id);
+      values.push(nowIso, nowIso, userId, id);
 
       const updateSql = `
         UPDATE tasks
         SET ${setClauses.join(', ')}
-        WHERE id = ?
+        WHERE user_id = ?
+          AND id = ?
           AND deleted_at IS NULL
       `;
 
       const updateStmt = db.prepare(updateSql).bind(...values);
-      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(id);
+      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, id);
       const [updateResult, fetchResult] = await db.batch([updateStmt, fetchStmt]);
 
       if ((updateResult?.meta?.changes ?? 0) === 0) {
@@ -306,11 +318,11 @@ export function createTaskRepository(db) {
       return fetchResult?.results?.[0] ?? null;
     },
 
-    async toggleTaskDone(id, { expectedIsDone, isDone, doneAt, nowIso }) {
+    async toggleTaskDone(userId, id, { expectedIsDone, isDone, doneAt, nowIso }) {
       const updateStmt = db
         .prepare(SQL.TOGGLE_DONE_GUARDED)
-        .bind(isDone ? 1 : 0, doneAt ?? null, nowIso, id, expectedIsDone ? 1 : 0);
-      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(id);
+        .bind(isDone ? 1 : 0, doneAt ?? null, nowIso, userId, id, expectedIsDone ? 1 : 0);
+      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, id);
       const [updateResult, fetchResult] = await db.batch([updateStmt, fetchStmt]);
 
       return {
@@ -319,21 +331,18 @@ export function createTaskRepository(db) {
       };
     },
 
-    /**
-     * Atomically marks an open recurring task done (guarded by is_done = 0)
-     * and inserts its next occurrence ONLY if the update modified 1 row.
-     */
-    async completeRecurringAndSpawnNext({ currentId, doneAt, nowIso, nextTask }) {
+    async completeRecurringAndSpawnNext(userId, { currentId, doneAt, nowIso, nextTask }) {
       const markDoneStmt = db
         .prepare(SQL.MARK_DONE_IF_OPEN)
-        .bind(doneAt, nowIso, currentId);
+        .bind(doneAt, nowIso, userId, currentId);
       const insertNextStmt = bindTaskInsert(
         db.prepare(SQL.INSERT_NEXT_IF_PREV_CHANGED),
+        userId,
         nextTask,
         nowIso
       );
-      const fetchCurrentStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(currentId);
-      const fetchNextStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(nextTask.id);
+      const fetchCurrentStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, currentId);
+      const fetchNextStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, nextTask.id);
 
       const [doneRes, insertRes, currentRes, nextRes] = await db.batch([
         markDoneStmt,
@@ -350,14 +359,14 @@ export function createTaskRepository(db) {
       };
     },
 
-    async softDelete(id, nowIso) {
-      const res = await db.prepare(SQL.SOFT_DELETE).bind(nowIso, id).run();
+    async softDelete(userId, id, nowIso) {
+      const res = await db.prepare(SQL.SOFT_DELETE).bind(nowIso, userId, id).run();
       return res?.meta?.changes ?? 0;
     },
 
-    async restore(id, nowIso) {
-      const restoreStmt = db.prepare(SQL.RESTORE).bind(nowIso, id);
-      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(id);
+    async restore(userId, id, nowIso) {
+      const restoreStmt = db.prepare(SQL.RESTORE).bind(nowIso, userId, id);
+      const fetchStmt = db.prepare(SQL.GET_ACTIVE_BY_ID).bind(userId, id);
       const [restoreRes, fetchRes] = await db.batch([restoreStmt, fetchStmt]);
 
       if ((restoreRes?.meta?.changes ?? 0) === 0) {
@@ -366,43 +375,39 @@ export function createTaskRepository(db) {
       return fetchRes?.results?.[0] ?? null;
     },
 
-    async clearCompleted({ dueDate, nowIso }) {
+    async clearCompleted(userId, { dueDate, nowIso }) {
       const stmt = dueDate
-        ? db.prepare(SQL.CLEAR_COMPLETED_FOR_DATE).bind(nowIso, dueDate)
-        : db.prepare(SQL.CLEAR_ALL_COMPLETED).bind(nowIso);
+        ? db.prepare(SQL.CLEAR_COMPLETED_FOR_DATE).bind(nowIso, userId, dueDate)
+        : db.prepare(SQL.CLEAR_ALL_COMPLETED).bind(nowIso, userId);
       const res = await stmt.run();
       return res?.meta?.changes ?? 0;
     },
 
-    async reorderTasks(orderedIds, nowIso) {
+    async reorderTasks(userId, orderedIds, nowIso) {
       if (orderedIds.length === 0) return 0;
 
       const baseStmt = db.prepare(SQL.REORDER_ONE);
       const statements = orderedIds.map((id, index) =>
-        baseStmt.bind(index, nowIso, id)
+        baseStmt.bind(index, nowIso, userId, id)
       );
       const results = await db.batch(statements);
       return results.reduce((sum, r) => sum + (r?.meta?.changes ?? 0), 0);
     },
 
-    async listChangesSince(sinceCursor, limit = 500) {
+    async listChangesSince(userId, sinceCursor, limit = 500) {
       const { sinceIso, sinceId } = parseSinceCursor(sinceCursor);
       const result = await db
         .prepare(SQL.LIST_CHANGES_SINCE)
-        .bind(sinceIso, sinceId, limit)
+        .bind(userId, sinceIso, sinceId, limit)
         .all();
       return result?.results ?? [];
     },
 
-    /**
-     * Atomically applies a batch of client sync changes with Last-Write-Wins semantics
-     * on client `updated_at`, stamping `server_updated_at` with `serverNowIso`
-     * so offline edits always propagate to other devices polling by server cursor.
-     */
-    async applySyncBatch({ changes, sinceCursor, serverNowIso, limit = 500 }) {
+    async applySyncBatch(userId, { changes, sinceCursor, serverNowIso, limit = 500 }) {
       const baseUpsert = db.prepare(SQL.UPSERT_SYNC_LWW);
       const statements = changes.map((task) =>
         baseUpsert.bind(
+          userId,
           task.id,
           task.title,
           task.isDone ? 1 : 0,
@@ -423,7 +428,7 @@ export function createTaskRepository(db) {
 
       const { sinceIso: cursorIso, sinceId } = parseSinceCursor(sinceCursor);
       statements.push(
-        db.prepare(SQL.LIST_CHANGES_SINCE).bind(cursorIso, sinceId, limit)
+        db.prepare(SQL.LIST_CHANGES_SINCE).bind(userId, cursorIso, sinceId, limit)
       );
 
       const results = await db.batch(statements);

@@ -18,6 +18,11 @@ typedef ReminderBannerCallback = void Function(String title, String body);
 typedef ReminderBodyFormatter = String Function(String dueDate);
 typedef ReminderFiredCallback = Future<void> Function(String taskId);
 
+/// Top-level background entry point required by `flutter_local_notifications`
+/// in AOT release builds when notification action buttons are tapped.
+@pragma('vm:entry-point')
+void notificationTapBackground(NotificationResponse response) {}
+
 class ReminderContentConfig {
   const ReminderContentConfig({
     required this.doneLabel,
@@ -46,6 +51,7 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   final Map<String, Timer> _inAppTimers = {};
+  final Map<String, String> _scheduledAlarmKeys = {};
   final Set<String> _firedKeys = {};
   bool _initialized = false;
   ReminderBannerCallback? _onReminderBanner;
@@ -89,6 +95,7 @@ class NotificationService {
             onAction(taskId, response.actionId);
           }
         },
+        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
       );
 
       _initialized = true;
@@ -249,11 +256,19 @@ class NotificationService {
     );
 
     if (!kIsWeb) {
-      await _schedulePlatformAlarm(task, effectiveLocal, body, content);
+      final alarmKey =
+          '$fireKey|${task.title}|$body|${content.doneLabel}|${content.snoozeLabel}';
+      if (_scheduledAlarmKeys[task.id] != alarmKey) {
+        final scheduled =
+            await _schedulePlatformAlarm(task, effectiveLocal, body, content);
+        if (scheduled) {
+          _scheduledAlarmKeys[task.id] = alarmKey;
+        }
+      }
     }
   }
 
-  Future<void> _schedulePlatformAlarm(
+  Future<bool> _schedulePlatformAlarm(
     TaskItem task,
     DateTime effectiveLocal,
     String body,
@@ -289,12 +304,15 @@ class NotificationService {
             ? AndroidScheduleMode.exactAllowWhileIdle
             : AndroidScheduleMode.inexactAllowWhileIdle,
       );
+      return true;
     } on PlatformException catch (err) {
       debugPrint('Exact schedule failed, falling back to inexact: $err');
       try {
         await scheduleWithMode(AndroidScheduleMode.inexactAllowWhileIdle);
+        return true;
       } on PlatformException catch (fallbackErr) {
         debugPrint('Inexact schedule failed: $fallbackErr');
+        return false;
       }
     }
   }
@@ -340,6 +358,7 @@ class NotificationService {
     if (kIsWeb) {
       showWebNotification(task.title, body);
     } else {
+      await _cancelPlatformAlarm(task.id);
       try {
         await _plugin.show(
           _notificationIdFor(task.id),
@@ -406,8 +425,8 @@ class NotificationService {
     _onReminderBanner?.call(title, body);
   }
 
-  Future<void> cancelTaskReminder(String taskId) async {
-    _inAppTimers.remove(taskId)?.cancel();
+  Future<void> _cancelPlatformAlarm(String taskId) async {
+    _scheduledAlarmKeys.remove(taskId);
     if (kIsWeb || !_initialized) return;
     try {
       await _plugin.cancel(_notificationIdFor(taskId));
@@ -416,8 +435,15 @@ class NotificationService {
     }
   }
 
+  Future<void> cancelTaskReminder(String taskId) async {
+    _inAppTimers.remove(taskId)?.cancel();
+    await _cancelPlatformAlarm(taskId);
+  }
+
   Future<void> cancelAll() async {
     disposeTimers();
+    _scheduledAlarmKeys.clear();
+    _firedKeys.clear();
     if (kIsWeb || !_initialized) return;
     try {
       await _plugin.cancelAll();

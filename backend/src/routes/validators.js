@@ -303,6 +303,34 @@ export function validatePushSyncBody(body) {
   return { since, changes };
 }
 
+export function validateAuthCredentialsBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new ValidationError('Request body must be a JSON object');
+  }
+
+  if (typeof body.username !== 'string') {
+    throw new ValidationError('username must be a string');
+  }
+  const username = body.username.trim();
+  if (username.length < 3 || username.length > 32 || /\s/.test(username)) {
+    throw new ValidationError(
+      'username must be 3 to 32 non-whitespace characters'
+    );
+  }
+
+  if (typeof body.password !== 'string') {
+    throw new ValidationError('password must be a string');
+  }
+  if (body.password.length < 6 || body.password.length > 128) {
+    throw new ValidationError('password must be between 6 and 128 characters');
+  }
+
+  return {
+    username,
+    password: body.password,
+  };
+}
+
 export function validateTaskIdParam(rawId) {
   let decoded;
   try {

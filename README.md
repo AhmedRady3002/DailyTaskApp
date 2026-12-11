@@ -35,7 +35,7 @@ npm test
 npm run deploy
 ```
 
-ملاحظة: يدعم الخادم (`backend/src/routes/taskRouter.js`) التحقق عبر الترويسة `Authorization: Bearer <token>` فقط إذا تم ضبط السر `API_TOKEN` على `Cloudflare Workers`؛ غير أن عميل الموبايل والويب الحالي (`mobile/lib/data/remote_task_datasource.dart`) يعمل بالمزامنة التلقائية الصامتة دون إرسال رمز وصول، لذلك يُترك `API_TOKEN` غير مضبوط في الإنتاج ما لم تُعِد تفعيل دعم الترويسة في العميل.
+ملاحظة: يعتمد الخادم (`backend/src/routes/taskRouter.js`) على مصادقة الحسابات الشخصية عبر نقاط الدخول `/api/auth/register` و`/api/auth/login` و`/api/auth/me` و`/api/auth/logout`، ويحفظ رموز الجلسات مشفّرةً في جدول `sessions` مع عزل جميع المهام في جدول `tasks` حسب `user_id` (`PRIMARY KEY (user_id, id)`). يرسل عميل الموبايل والويب (`mobile/lib/data/remote_task_datasource.dart`) ترويسة `Authorization: Bearer <token>` تلقائياً مع طلبات المزامنة وتسجيل الخروج.
 
 ---
 
@@ -47,10 +47,10 @@ npm run deploy
 
 1. **اختبارات الخادم (`backend-tests`)**: تشغّل `npm test` (`node --test`).
 2. **بناء التطبيق (`mobile-build`)**:
-   - تولّد ملفات منصة `android` و`web` مع الحفاظ على `AndroidManifest.xml` (بما فيه تعطيل `Impeller` وصلاحيات الإشعارات)، و`android/app/proguard-rules.pro` (لحماية `flutter_local_notifications` و`Gson`)، و`web/index.html`، و`web/manifest.json`، وتفعيل `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.4`).
+   - تولّد ملفات منصة `android` و`web` مع الحفاظ على `AndroidManifest.xml` (بما فيه تعطيل `Impeller`، وصلاحيات الإشعارات والمنبهات الدقيقة، ومستقبلات `ActionBroadcastReceiver` و`ScheduledNotificationReceiver` و`ScheduledNotificationBootReceiver`، وصلاحية الميكروفون `RECORD_AUDIO` واستعلام `RecognitionService` للإدخال الصوتي)، و`android/app/proguard-rules.pro` (لحماية `flutter_local_notifications` و`Gson` و`TypeToken`)، و`web/index.html`، و`web/manifest.json`، وتفعيل `coreLibraryDesugaring` (`com.android.tools:desugar_jdk_libs:2.1.4`).
    - تشغّل اختبارات `Flutter` (`flutter test`).
    - تبني ملف `app-release.apk` ونسخة الويب بالأمر `flutter build web --release --base-href /web/ --pwa-strategy=none` وترفعهما ضمن `Artifacts`.
-3. **النشر التلقائي (`deploy-cloudflare`)**: عند الدفع إلى `main` وتوفر السريّن `CLOUDFLARE_API_TOKEN` و`CLOUDFLARE_ACCOUNT_ID` في إعدادات `GitHub Actions Secrets`، تنشر الخادم (`wrangler deploy`) وتنسخ مخرجات الـ `APK` والويب إلى `download-page/` وترفعها إلى `Cloudflare Pages` (`daily-tasks-download`).
+3. **النشر التلقائي (`deploy-cloudflare`)**: عند الدفع إلى `main` وتوفر السريّن `CLOUDFLARE_API_TOKEN` و`CLOUDFLARE_ACCOUNT_ID` في إعدادات `GitHub Actions Secrets`، تطبّق الهجرات على قاعدة `D1` (`npx wrangler d1 migrations apply daily-tasks-db --remote`) ثم تنشر الخادم (`npx wrangler deploy`) وتنسخ مخرجات الـ `APK` والويب إلى `download-page/` وترفعها إلى `Cloudflare Pages` (`daily-tasks-download`).
 
 ### ب. محلياً (عند توفر `Flutter SDK`)
 

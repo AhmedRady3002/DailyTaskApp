@@ -490,4 +490,13 @@ class SqliteTaskDatasource implements LocalTaskStore {
       await batch.commit(noResult: true);
     });
   }
+
+  @override
+  Future<void> clearAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('tasks');
+      await txn.delete('sync_state');
+    });
+  }
 }

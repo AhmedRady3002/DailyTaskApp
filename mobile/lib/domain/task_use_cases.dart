@@ -162,8 +162,50 @@ class TaskUseCases {
 
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
+    required String authToken,
   }) {
-    return repository.syncWithServer(baseUrl: baseUrl);
+    return repository.syncWithServer(
+      baseUrl: baseUrl,
+      authToken: authToken,
+    );
+  }
+
+  Future<AuthSession> registerAccount({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) {
+    return repository.registerAccount(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+    );
+  }
+
+  Future<AuthSession> loginAccount({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) {
+    return repository.loginAccount(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+    );
+  }
+
+  Future<void> logoutAccount({
+    required String baseUrl,
+    required String authToken,
+  }) {
+    return repository.logoutAccount(
+      baseUrl: baseUrl,
+      authToken: authToken,
+    );
+  }
+
+  Future<void> clearAllLocalData() {
+    return repository.clearAllLocalData();
   }
 
   Future<int> getPendingSyncCount() {

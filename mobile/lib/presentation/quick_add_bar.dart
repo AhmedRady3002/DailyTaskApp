@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../data/voice_input_service.dart';
 import '../domain/task.dart';
 import 'l10n.dart';
 
@@ -26,6 +29,8 @@ Future<TaskFormResult?> showTaskEditorSheet(
   required AppStrings strings,
   TaskItem? initialTask,
   VoidCallback? onPrepareReminder,
+  VoiceInputService? voiceInput,
+  bool autoStartVoice = false,
 }) {
   return showModalBottomSheet<TaskFormResult>(
     context: context,
@@ -35,6 +40,8 @@ Future<TaskFormResult?> showTaskEditorSheet(
       strings: strings,
       initialTask: initialTask,
       onPrepareReminder: onPrepareReminder,
+      voiceInput: voiceInput,
+      autoStartVoice: autoStartVoice,
     ),
   );
 }
@@ -44,11 +51,15 @@ class _TaskEditorSheet extends StatefulWidget {
     required this.strings,
     this.initialTask,
     this.onPrepareReminder,
+    this.voiceInput,
+    this.autoStartVoice = false,
   });
 
   final AppStrings strings;
   final TaskItem? initialTask;
   final VoidCallback? onPrepareReminder;
+  final VoiceInputService? voiceInput;
+  final bool autoStartVoice;
 
   @override
   State<_TaskEditorSheet> createState() => _TaskEditorSheetState();
@@ -63,6 +74,9 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
   late RepeatRule _repeatRule;
   TimeOfDay? _reminderTime;
   bool _clearedReminder = false;
+  bool _isListening = false;
+  String? _voiceError;
+  String _baseTextBeforeVoice = '';
 
   String get _todayStr => TaskDateMath.formatDate(DateTime.now());
   String get _tomorrowStr => TaskDateMath.addDays(_todayStr, 1);
@@ -82,12 +96,89 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
         _reminderTime = TimeOfDay(hour: parsed.hour, minute: parsed.minute);
       }
     }
+
+    if (widget.autoStartVoice && widget.voiceInput != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_toggleVoice());
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    unawaited(widget.voiceInput?.cancelListening());
     _titleController.dispose();
     super.dispose();
+  }
+
+  void _applySpokenText(String words, bool isFinal) {
+    if (!mounted) return;
+    final spoken = words.trim();
+    if (spoken.isNotEmpty) {
+      final combined = _baseTextBeforeVoice.isEmpty
+          ? spoken
+          : '$_baseTextBeforeVoice $spoken';
+      final clipped = combined.length > _maxTitleLength
+          ? combined.substring(0, _maxTitleLength)
+          : combined;
+      _titleController.value = TextEditingValue(
+        text: clipped,
+        selection: TextSelection.collapsed(offset: clipped.length),
+      );
+    }
+    if (isFinal) {
+      setState(() => _isListening = false);
+    }
+  }
+
+  void _handleVoiceError(String errCode) {
+    if (!mounted) return;
+    final s = widget.strings;
+    final isNoSpeech =
+        errCode.contains('no_match') || errCode.contains('speech_timeout');
+    setState(() {
+      _isListening = false;
+      _voiceError = isNoSpeech ? s.voiceNoSpeech : s.voiceUnavailable;
+    });
+  }
+
+  Future<void> _toggleVoice() async {
+    final voice = widget.voiceInput;
+    if (voice == null) return;
+
+    if (_isListening) {
+      await voice.stopListening();
+      if (mounted) {
+        setState(() => _isListening = false);
+      }
+      return;
+    }
+
+    _baseTextBeforeVoice = _titleController.text.trim();
+    setState(() {
+      _voiceError = null;
+      _isListening = true;
+    });
+
+    final started = await voice.startListening(
+      preferredLangCode: widget.strings.localeCode,
+      onResult: _applySpokenText,
+      onError: _handleVoiceError,
+      onListeningChanged: (listening) {
+        if (mounted && _isListening != listening) {
+          setState(() => _isListening = listening);
+        }
+      },
+    );
+
+    if (!started && mounted) {
+      setState(() {
+        _isListening = false;
+        _voiceError = widget.strings.voiceUnavailable;
+      });
+    }
   }
 
   Future<void> _pickDate() async {
@@ -141,6 +232,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
     final title = _titleController.text.trim();
     if (title.isEmpty) return;
 
+    unawaited(widget.voiceInput?.stopListening());
     if (_reminderTime != null) {
       widget.onPrepareReminder?.call();
     }
@@ -188,7 +280,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
           const SizedBox(height: 8),
           TextField(
             controller: _titleController,
-            autofocus: true,
+            autofocus: !widget.autoStartVoice,
             maxLength: _maxTitleLength,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submit(),
@@ -197,8 +289,64 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
+              suffixIcon: widget.voiceInput == null
+                  ? null
+                  : IconButton(
+                      tooltip: _isListening ? s.voiceStop : s.voiceTaskTooltip,
+                      icon: Icon(
+                        _isListening
+                            ? Icons.stop_circle_rounded
+                            : Icons.mic_none_rounded,
+                        color: _isListening
+                            ? Theme.of(context).colorScheme.error
+                            : Theme.of(context).colorScheme.primary,
+                      ),
+                      onPressed: _toggleVoice,
+                    ),
             ),
           ),
+          if (_isListening) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      s.voiceListening,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onPrimaryContainer,
+                          ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _toggleVoice,
+                    child: Text(s.voiceStop),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (_voiceError != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _voiceError!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

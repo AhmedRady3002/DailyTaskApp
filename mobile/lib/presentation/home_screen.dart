@@ -11,11 +11,16 @@ class HomeScreen extends StatelessWidget {
 
   final TaskController controller;
 
-  Future<void> _openCreate(BuildContext context) async {
+  Future<void> _openCreate(
+    BuildContext context, {
+    bool autoStartVoice = false,
+  }) async {
     final result = await showTaskEditorSheet(
       context,
       strings: controller.strings,
       onPrepareReminder: controller.prepareForReminders,
+      voiceInput: controller.voiceInput,
+      autoStartVoice: autoStartVoice,
     );
     if (result == null) return;
 
@@ -34,6 +39,7 @@ class HomeScreen extends StatelessWidget {
       strings: controller.strings,
       initialTask: task,
       onPrepareReminder: controller.prepareForReminders,
+      voiceInput: controller.voiceInput,
     );
     if (result == null) return;
 
@@ -178,10 +184,23 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openCreate(context),
-            icon: const Icon(Icons.add_rounded),
-            label: Text(s.addTaskTitle),
+          floatingActionButton: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloatingActionButton(
+                heroTag: 'voice_task_fab',
+                tooltip: s.voiceTaskTooltip,
+                onPressed: () => _openCreate(context, autoStartVoice: true),
+                child: const Icon(Icons.mic_rounded),
+              ),
+              const SizedBox(width: 12),
+              FloatingActionButton.extended(
+                heroTag: 'add_task_fab',
+                onPressed: () => _openCreate(context),
+                icon: const Icon(Icons.add_rounded),
+                label: Text(s.addTaskTitle),
+              ),
+            ],
           ),
         );
       },

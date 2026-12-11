@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 import { createApp } from '../src/app.js';
+import { createAuthRepository } from '../src/repositories/authRepository.js';
 import { createTaskRepository } from '../src/repositories/taskRepository.js';
 import {
   REPEAT_RULES,
@@ -15,8 +16,12 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const MIGRATION_SQL = fs.readFileSync(
+const MIGRATION_0001 = fs.readFileSync(
   path.resolve(__dirname, '../migrations/0001_init.sql'),
+  'utf8'
+);
+const MIGRATION_0002 = fs.readFileSync(
+  path.resolve(__dirname, '../migrations/0002_users_and_isolation.sql'),
   'utf8'
 );
 
@@ -95,7 +100,8 @@ function createD1Shim(sqliteDb) {
 
 function setupTestEnv(initialIso = '2026-04-10T09:00:00.000Z') {
   const sqliteDb = new DatabaseSync(':memory:');
-  sqliteDb.exec(MIGRATION_SQL);
+  sqliteDb.exec(MIGRATION_0001);
+  sqliteDb.exec(MIGRATION_0002);
   const d1 = createD1Shim(sqliteDb);
 
   let currentMs = Date.parse(initialIso);
@@ -104,12 +110,15 @@ function setupTestEnv(initialIso = '2026-04-10T09:00:00.000Z') {
     currentMs += 1000;
     return new Date(currentMs);
   };
-  const idGenerator = () => `task-${seq++}`;
+  const idGenerator = () => `id-${seq++}`;
 
   const handler = createApp(d1, { clock, idGenerator });
   const repository = createTaskRepository(d1);
+  const authRepository = createAuthRepository(d1);
+  let defaultToken = null;
+  let defaultUserId = null;
 
-  async function api(urlPath, { method = 'GET', body, token, envToken } = {}) {
+  async function rawApi(urlPath, { method = 'GET', body, token } = {}) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -119,13 +128,45 @@ function setupTestEnv(initialIso = '2026-04-10T09:00:00.000Z') {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const res = await handler(req, envToken ? { API_TOKEN: envToken } : {});
+    const res = await handler(req);
     const text = await res.text();
     const json = text ? JSON.parse(text) : null;
     return { status: res.status, headers: res.headers, json };
   }
 
-  return { sqliteDb, d1, handler, repository, api };
+  async function registerUser(username, password = 'password123') {
+    const res = await rawApi('/api/auth/register', {
+      method: 'POST',
+      body: { username, password },
+    });
+    return res;
+  }
+
+  async function ensureDefaultAuth() {
+    if (!defaultToken) {
+      const reg = await registerUser('defaultuser', 'password123');
+      defaultToken = reg.json.token;
+      defaultUserId = reg.json.user.id;
+    }
+    return { token: defaultToken, userId: defaultUserId };
+  }
+
+  async function api(urlPath, { method = 'GET', body, token } = {}) {
+    const authToken = token ?? (await ensureDefaultAuth()).token;
+    return rawApi(urlPath, { method, body, token: authToken });
+  }
+
+  return {
+    sqliteDb,
+    d1,
+    handler,
+    repository,
+    authRepository,
+    rawApi,
+    registerUser,
+    ensureDefaultAuth,
+    api,
+  };
 }
 
 test('health endpoint and CORS preflight work', async () => {
@@ -145,45 +186,151 @@ test('health endpoint and CORS preflight work', async () => {
   assert.equal(payload.ok, true);
 });
 
-test('Bearer API_TOKEN auth protects /api/* with constant-time check while leaving /health open', async () => {
-  const { handler } = setupTestEnv();
-  const env = { API_TOKEN: 'top-secret-token' };
+test('user registration, login, session auth, and logout work while rejecting unauthenticated /api/tasks requests', async () => {
+  const { rawApi, registerUser } = setupTestEnv();
 
-  const healthRes = await handler(
-    new Request('https://api.example.com/health'),
-    env
-  );
-  assert.equal(healthRes.status, 200);
-
-  const unauthRes = await handler(
-    new Request('https://api.example.com/api/tasks'),
-    env
-  );
+  const unauthRes = await rawApi('/api/tasks');
   assert.equal(unauthRes.status, 401);
 
-  const wrongRes = await handler(
-    new Request('https://api.example.com/api/tasks', {
-      headers: { Authorization: 'Bearer top-secret-tokeN' },
-    }),
-    env
-  );
-  assert.equal(wrongRes.status, 401);
+  const badUser = await registerUser('ab', '123456');
+  assert.equal(badUser.status, 400);
+  const badPass = await registerUser('abc', '12345');
+  assert.equal(badPass.status, 400);
 
-  const shortRes = await handler(
-    new Request('https://api.example.com/api/tasks', {
-      headers: { Authorization: 'Bearer short' },
-    }),
-    env
-  );
-  assert.equal(shortRes.status, 401);
+  const reg = await registerUser('Ahmed_1', 'secret123');
+  assert.equal(reg.status, 201);
+  assert.ok(reg.json.token);
+  assert.equal(reg.json.user.username, 'Ahmed_1');
 
-  const okRes = await handler(
-    new Request('https://api.example.com/api/tasks', {
-      headers: { Authorization: 'Bearer top-secret-token' },
-    }),
-    env
+  // Case-insensitive duplicate username check
+  const dup = await registerUser('ahmed_1', 'secret123');
+  assert.equal(dup.status, 409);
+  assert.equal(dup.json.code, 'USERNAME_TAKEN');
+
+  // Wrong password rejected
+  const badLogin = await rawApi('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'ahmed_1', password: 'wrong-password' },
+  });
+  assert.equal(badLogin.status, 401);
+
+  // Valid login succeeds
+  const loginRes = await rawApi('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'ahmed_1', password: 'secret123' },
+  });
+  assert.equal(loginRes.status, 200);
+  const sessionToken = loginRes.json.token;
+
+  const meRes = await rawApi('/api/auth/me', { token: sessionToken });
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.json.user.username, 'Ahmed_1');
+
+  const logoutRes = await rawApi('/api/auth/logout', {
+    method: 'POST',
+    token: sessionToken,
+  });
+  assert.equal(logoutRes.status, 200);
+
+  // Revoked token is rejected
+  const afterLogout = await rawApi('/api/auth/me', { token: sessionToken });
+  assert.equal(afterLogout.status, 401);
+});
+
+test('strict multi-user privacy isolation prevents users from reading, mutating, or overwriting each other tasks', async () => {
+  const { rawApi, registerUser } = setupTestEnv('2026-04-10T08:00:00.000Z');
+
+  const userA = (await registerUser('alice', 'alice123')).json;
+  const userB = (await registerUser('bob', 'bob12345')).json;
+
+  // Alice creates a private task
+  const createA = await rawApi('/api/tasks', {
+    method: 'POST',
+    token: userA.token,
+    body: { id: 'shared-id', title: 'Alice secret task', dueDate: '2026-04-10' },
+  });
+  assert.equal(createA.status, 201);
+
+  // Bob sees zero tasks in list & sync
+  const bobList = await rawApi('/api/tasks?scope=today&date=2026-04-10', {
+    token: userB.token,
+  });
+  assert.equal(bobList.status, 200);
+  assert.deepEqual(bobList.json.tasks, []);
+
+  const bobSync = await rawApi('/api/tasks/sync', { token: userB.token });
+  assert.equal(bobSync.status, 200);
+  assert.deepEqual(bobSync.json.tasks, []);
+
+  // Bob cannot patch, toggle, or delete Alice's task
+  const bobPatch = await rawApi('/api/tasks/shared-id', {
+    method: 'PATCH',
+    token: userB.token,
+    body: { title: 'Hacked' },
+  });
+  assert.equal(bobPatch.status, 404);
+
+  const bobDel = await rawApi('/api/tasks/shared-id', {
+    method: 'DELETE',
+    token: userB.token,
+  });
+  assert.equal(bobDel.status, 404);
+
+  // Even if Bob syncs a task with the same id, Alice's row stays untouched
+  const bobSyncPush = await rawApi('/api/tasks/sync', {
+    method: 'POST',
+    token: userB.token,
+    body: {
+      since: '',
+      changes: [
+        {
+          id: 'shared-id',
+          title: 'Bob own task',
+          dueDate: '2026-04-10',
+          updatedAt: '2026-04-10T12:00:00.000Z',
+        },
+      ],
+    },
+  });
+  assert.equal(bobSyncPush.status, 200);
+
+  const aliceList = await rawApi('/api/tasks?scope=today&date=2026-04-10', {
+    token: userA.token,
+  });
+  assert.equal(aliceList.json.tasks.length, 1);
+  assert.equal(aliceList.json.tasks[0].title, 'Alice secret task');
+});
+
+test('migration 0002 quarantines legacy pre-auth tasks so authenticated users never see them', async () => {
+  const sqliteDb = new DatabaseSync(':memory:');
+  sqliteDb.exec(MIGRATION_0001);
+  sqliteDb
+    .prepare(
+      `INSERT INTO tasks (id, title, is_done, is_starred, due_date, origin_date, repeat_rule, sort_order, created_at, updated_at, server_updated_at)
+       VALUES ('legacy-1', 'Old public task', 0, 0, '2026-04-10', '2026-04-10', 'none', 0, '2026-04-10T08:00:00.000Z', '2026-04-10T08:00:00.000Z', '2026-04-10T08:00:00.000Z')`
+    )
+    .run();
+  sqliteDb.exec(MIGRATION_0002);
+
+  const d1 = createD1Shim(sqliteDb);
+  const handler = createApp(d1);
+
+  const regRes = await handler(
+    new Request('https://api.example.com/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'newuser', password: 'password123' }),
+    })
   );
-  assert.equal(okRes.status, 200);
+  const { token } = await regRes.json();
+
+  const syncRes = await handler(
+    new Request('https://api.example.com/api/tasks/sync', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+  const syncJson = await syncRes.json();
+  assert.deepEqual(syncJson.tasks, []);
 });
 
 test('malformed URL percent encoding in task id returns 400 ValidationError instead of 500', async () => {
@@ -289,8 +436,6 @@ test('recurring daily and weekdays tasks complete atomically and preserve local 
   assert.equal(computeNextRepeatDate('2026-04-10', REPEAT_RULES.WEEKDAYS, '2026-04-10'), '2026-04-13');
   assert.equal(computeNextRepeatDate('2026-04-10', REPEAT_RULES.DAILY, '2026-04-10'), '2026-04-11');
 
-  // 01:00 AM UTC+2 on 2026-04-10 is 2026-04-09T23:00:00.000Z.
-  // Shifting from 2026-04-10 to 2026-04-11 must yield 2026-04-10T23:00:00.000Z (NOT 2026-04-11T23:00:00.000Z).
   assert.equal(
     shiftReminderToDate('2026-04-09T23:00:00.000Z', '2026-04-10', '2026-04-11'),
     '2026-04-10T23:00:00.000Z'
@@ -326,7 +471,6 @@ test('recurring daily and weekdays tasks complete atomically and preserve local 
   assert.equal(toggleRes.json.spawnedTask.repeatRule, 'weekdays');
   assert.equal(toggleRes.json.spawnedTask.reminderAt, '2026-04-12T23:00:00.000Z');
 
-  // Unchecking completed task does NOT spawn another duplicate
   const untoggleRes = await api('/api/tasks/standup/toggle', {
     method: 'POST',
     body: { date: '2026-04-10' },
@@ -336,7 +480,8 @@ test('recurring daily and weekdays tasks complete atomically and preserve local 
 });
 
 test('recurring completion race guard prevents duplicate spawned tasks and orphaned inserts on deleted tasks', async () => {
-  const { repository, api } = setupTestEnv('2026-04-10T08:00:00.000Z');
+  const { repository, api, ensureDefaultAuth } = setupTestEnv('2026-04-10T08:00:00.000Z');
+  const { userId } = await ensureDefaultAuth();
 
   await api('/api/tasks', {
     method: 'POST',
@@ -365,8 +510,7 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
     deletedAt: null,
   });
 
-  // First completion succeeds (1 update, 1 insert)
-  const first = await repository.completeRecurringAndSpawnNext({
+  const first = await repository.completeRecurringAndSpawnNext(userId, {
     currentId: 'daily-race',
     doneAt: '2026-04-10T08:05:00.000Z',
     nowIso: '2026-04-10T08:05:00.000Z',
@@ -376,8 +520,7 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
   assert.equal(first.insertedChanges, 1);
   assert.ok(first.nextRow);
 
-  // Second concurrent completion against already-done task MUST NOT insert spawn-2
-  const second = await repository.completeRecurringAndSpawnNext({
+  const second = await repository.completeRecurringAndSpawnNext(userId, {
     currentId: 'daily-race',
     doneAt: '2026-04-10T08:05:01.000Z',
     nowIso: '2026-04-10T08:05:01.000Z',
@@ -387,7 +530,6 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
   assert.equal(second.insertedChanges, 0);
   assert.equal(second.nextRow, null);
 
-  // Deleted task cannot spawn an occurrence or be toggled
   await api('/api/tasks', {
     method: 'POST',
     body: {
@@ -399,7 +541,7 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
   });
   await api('/api/tasks/deleted-rec', { method: 'DELETE' });
 
-  const deletedAttempt = await repository.completeRecurringAndSpawnNext({
+  const deletedAttempt = await repository.completeRecurringAndSpawnNext(userId, {
     currentId: 'deleted-rec',
     doneAt: '2026-04-10T08:06:00.000Z',
     nowIso: '2026-04-10T08:06:00.000Z',
@@ -407,7 +549,7 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
   });
   assert.equal(deletedAttempt.updatedChanges, 0);
   assert.equal(deletedAttempt.insertedChanges, 0);
-  assert.equal(await repository.getById('spawn-orphan'), null);
+  assert.equal(await repository.getById(userId, 'spawn-orphan'), null);
 
   const apiDeletedToggle = await api('/api/tasks/deleted-rec/toggle', {
     method: 'POST',
@@ -416,7 +558,8 @@ test('recurring completion race guard prevents duplicate spawned tasks and orpha
 });
 
 test('D1 batch transaction rolls back completely if second statement fails', async () => {
-  const { repository, api } = setupTestEnv('2026-04-10T08:00:00.000Z');
+  const { repository, api, ensureDefaultAuth } = setupTestEnv('2026-04-10T08:00:00.000Z');
+  const { userId } = await ensureDefaultAuth();
 
   await api('/api/tasks', {
     method: 'POST',
@@ -428,9 +571,8 @@ test('D1 batch transaction rolls back completely if second statement fails', asy
     },
   });
 
-  // Force a UNIQUE constraint failure by reusing existing id 'rec-1' for nextTask
   await assert.rejects(() =>
-    repository.completeRecurringAndSpawnNext({
+    repository.completeRecurringAndSpawnNext(userId, {
       currentId: 'rec-1',
       doneAt: '2026-04-10T10:00:00.000Z',
       nowIso: '2026-04-10T10:00:00.000Z',
@@ -453,8 +595,7 @@ test('D1 batch transaction rolls back completely if second statement fails', asy
     })
   );
 
-  // Verify rec-1 was NOT marked done (rolled back cleanly)
-  const row = await repository.getById('rec-1');
+  const row = await repository.getById(userId, 'rec-1');
   assert.equal(row.is_done, 0);
   assert.equal(row.done_at, null);
 });
@@ -524,7 +665,6 @@ test('edit, soft delete, undo restore, reorder, and clear-completed work cleanly
 test('server_updated_at delta sync propagates offline tasks with older updated_at and enforces UTC LWW', async () => {
   const { api } = setupTestEnv('2026-04-10T11:00:00.000Z');
 
-  // Device A creates sync-1 and pulls initial sync cursor T1 (~11:00:02Z)
   await api('/api/tasks', {
     method: 'POST',
     body: { id: 'sync-1', title: 'Server newer', dueDate: '2026-04-10' },
@@ -534,9 +674,7 @@ test('server_updated_at delta sync propagates offline tasks with older updated_a
   const deviceACursor = deviceAPull1.json.syncCursor;
   const serverRow = deviceAPull1.json.tasks[0];
 
-  // Device B was offline at 09:00:00+02:00 (07:00:00.000Z, BEFORE deviceACursor!)
-  // and created 'offline-old-ts' while also trying to send a stale edit to sync-1.
-  const offlineCreatedOffset = '2026-04-10T09:00:00+02:00'; // normalizes to 2026-04-10T07:00:00.000Z
+  const offlineCreatedOffset = '2026-04-10T09:00:00+02:00';
   const syncRes = await api('/api/tasks/sync', {
     method: 'POST',
     body: {
@@ -572,8 +710,6 @@ test('server_updated_at delta sync propagates offline tasks with older updated_a
   assert.equal(offlineOnServer.updatedAt, '2026-04-10T07:00:00.000Z');
   assert.ok(offlineOnServer.serverUpdatedAt > deviceACursor);
 
-  // When Device A polls using its previous cursor, it MUST receive offline-old-ts
-  // even though offline-old-ts.updatedAt < deviceACursor!
   const deviceAPull2 = await api(
     `/api/tasks/sync?since=${encodeURIComponent(deviceACursor)}`
   );
@@ -583,12 +719,10 @@ test('server_updated_at delta sync propagates offline tasks with older updated_a
     ['offline-old-ts']
   );
 
-  // Verify stale overwrite did NOT touch sync-1
   const pullAll = await api('/api/tasks/sync');
   const sync1 = pullAll.json.tasks.find((t) => t.id === 'sync-1');
   assert.equal(sync1.title, 'Server newer');
 
-  // Verify soft-delete propagation via delta sync
   const deleteTime = '2026-04-10T13:00:00.000Z';
   const delSync = await api('/api/tasks/sync', {
     method: 'POST',
@@ -608,24 +742,29 @@ test('server_updated_at delta sync propagates offline tasks with older updated_a
   assert.equal(delSync.json.tasks[0].deletedAt, deleteTime);
 });
 
-test('EXPLAIN QUERY PLAN verifies every core query uses an index (no full table SCAN)', () => {
-  const { sqliteDb, repository } = setupTestEnv();
+test('EXPLAIN QUERY PLAN verifies every core task and auth query uses an index (no full table SCAN)', () => {
+  const { sqliteDb, repository, authRepository } = setupTestEnv();
   const { SQL } = repository;
+  const authSQL = authRepository.SQL;
 
   const queriesWithParams = [
-    { name: 'ROLLOVER_OVERDUE', sql: SQL.ROLLOVER_OVERDUE, params: ['2026-04-10', '2026-04-10T09:00:00.000Z'] },
-    { name: 'LIST_BY_DATE', sql: SQL.LIST_BY_DATE, params: ['2026-04-10'] },
-    { name: 'LIST_UPCOMING', sql: SQL.LIST_UPCOMING, params: ['2026-04-10'] },
-    { name: 'GET_ACTIVE_BY_ID', sql: SQL.GET_ACTIVE_BY_ID, params: ['id-1'] },
-    { name: 'GET_ANY_BY_ID', sql: SQL.GET_ANY_BY_ID, params: ['id-1'] },
-    { name: 'TOGGLE_DONE_GUARDED', sql: SQL.TOGGLE_DONE_GUARDED, params: [1, '2026-04-10T09:00:00.000Z', '2026-04-10T09:00:00.000Z', 'id-1', 0] },
-    { name: 'MARK_DONE_IF_OPEN', sql: SQL.MARK_DONE_IF_OPEN, params: ['2026-04-10T09:00:00.000Z', '2026-04-10T09:00:00.000Z', 'id-1'] },
-    { name: 'SOFT_DELETE', sql: SQL.SOFT_DELETE, params: ['2026-04-10T09:00:00.000Z', 'id-1'] },
-    { name: 'RESTORE', sql: SQL.RESTORE, params: ['2026-04-10T09:00:00.000Z', 'id-1'] },
-    { name: 'CLEAR_COMPLETED_FOR_DATE', sql: SQL.CLEAR_COMPLETED_FOR_DATE, params: ['2026-04-10T09:00:00.000Z', '2026-04-10'] },
-    { name: 'CLEAR_ALL_COMPLETED', sql: SQL.CLEAR_ALL_COMPLETED, params: ['2026-04-10T09:00:00.000Z'] },
-    { name: 'REORDER_ONE', sql: SQL.REORDER_ONE, params: [0, '2026-04-10T09:00:00.000Z', 'id-1'] },
-    { name: 'LIST_CHANGES_SINCE', sql: SQL.LIST_CHANGES_SINCE, params: ['', '', 500] },
+    { name: 'ROLLOVER_OVERDUE', sql: SQL.ROLLOVER_OVERDUE, params: ['u-1', '2026-04-10', '2026-04-10T09:00:00.000Z'] },
+    { name: 'LIST_BY_DATE', sql: SQL.LIST_BY_DATE, params: ['u-1', '2026-04-10'] },
+    { name: 'LIST_UPCOMING', sql: SQL.LIST_UPCOMING, params: ['u-1', '2026-04-10'] },
+    { name: 'GET_ACTIVE_BY_ID', sql: SQL.GET_ACTIVE_BY_ID, params: ['u-1', 'id-1'] },
+    { name: 'GET_ANY_BY_ID', sql: SQL.GET_ANY_BY_ID, params: ['u-1', 'id-1'] },
+    { name: 'TOGGLE_DONE_GUARDED', sql: SQL.TOGGLE_DONE_GUARDED, params: [1, '2026-04-10T09:00:00.000Z', '2026-04-10T09:00:00.000Z', 'u-1', 'id-1', 0] },
+    { name: 'MARK_DONE_IF_OPEN', sql: SQL.MARK_DONE_IF_OPEN, params: ['2026-04-10T09:00:00.000Z', '2026-04-10T09:00:00.000Z', 'u-1', 'id-1'] },
+    { name: 'SOFT_DELETE', sql: SQL.SOFT_DELETE, params: ['2026-04-10T09:00:00.000Z', 'u-1', 'id-1'] },
+    { name: 'RESTORE', sql: SQL.RESTORE, params: ['2026-04-10T09:00:00.000Z', 'u-1', 'id-1'] },
+    { name: 'CLEAR_COMPLETED_FOR_DATE', sql: SQL.CLEAR_COMPLETED_FOR_DATE, params: ['2026-04-10T09:00:00.000Z', 'u-1', '2026-04-10'] },
+    { name: 'CLEAR_ALL_COMPLETED', sql: SQL.CLEAR_ALL_COMPLETED, params: ['2026-04-10T09:00:00.000Z', 'u-1'] },
+    { name: 'REORDER_ONE', sql: SQL.REORDER_ONE, params: [0, '2026-04-10T09:00:00.000Z', 'u-1', 'id-1'] },
+    { name: 'LIST_CHANGES_SINCE', sql: SQL.LIST_CHANGES_SINCE, params: ['u-1', '', '', 500] },
+    { name: 'FIND_USER_BY_USERNAME', sql: authSQL.FIND_USER_BY_USERNAME, params: ['alice'] },
+    { name: 'FIND_USER_BY_ID', sql: authSQL.FIND_USER_BY_ID, params: ['u-1'] },
+    { name: 'FIND_SESSION_USER', sql: authSQL.FIND_SESSION_USER, params: ['hash-1'] },
+    { name: 'DELETE_SESSION', sql: authSQL.DELETE_SESSION, params: ['hash-1'] },
   ];
 
   for (const q of queriesWithParams) {
@@ -638,7 +777,7 @@ test('EXPLAIN QUERY PLAN verifies every core query uses an index (no full table 
       `${q.name} did not use an index: ${details}`
     );
     assert.ok(
-      !/\bSCAN\s+tasks\b/i.test(details) || details.includes('INDEX'),
+      !/\bSCAN\s+(tasks|users|sessions)\b/i.test(details) || details.includes('INDEX'),
       `${q.name} triggered a full table SCAN: ${details}`
     );
   }

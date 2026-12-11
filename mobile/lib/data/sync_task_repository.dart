@@ -85,6 +85,7 @@ class SyncTaskRepository implements TaskRepository {
   @override
   Future<SyncSummary> syncWithServer({
     required String baseUrl,
+    required String authToken,
   }) async {
     final dirtyTasks = await _local.getDirtyTasks();
     final pushedVersions = dirtyTasks
@@ -94,6 +95,7 @@ class SyncTaskRepository implements TaskRepository {
 
     final remoteResult = await _remote.pushAndPullSync(
       baseUrl: baseUrl,
+      authToken: authToken,
       since: since,
       changes: dirtyTasks,
     );
@@ -109,6 +111,45 @@ class SyncTaskRepository implements TaskRepository {
       pulledCount: remoteResult.tasks.length,
       syncedAt: remoteResult.syncCursor,
     );
+  }
+
+  @override
+  Future<AuthSession> registerAccount({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) {
+    return _remote.register(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+    );
+  }
+
+  @override
+  Future<AuthSession> loginAccount({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) {
+    return _remote.login(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+    );
+  }
+
+  @override
+  Future<void> logoutAccount({
+    required String baseUrl,
+    required String authToken,
+  }) {
+    return _remote.logout(baseUrl: baseUrl, authToken: authToken);
+  }
+
+  @override
+  Future<void> clearAllLocalData() {
+    return _local.clearAllData();
   }
 
   @override
